@@ -1,10 +1,11 @@
 import './style.css'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { lakeOfTheOzarks } from './data/lakeProfiles'
+import { lakeProfiles, type LakeProfile } from './data/lakeProfiles'
 
 type FishingSpot = {
   id: string
+  lakeId: string
   name: string
   description: string
   accessType?: AccessPoiType
@@ -64,8 +65,12 @@ const BASEMAP_LABELS_SOURCE_ID = 'basemap-labels-source'
 const BASEMAP_LABELS_LAYER_ID = 'basemap-labels-layer'
 const CONTOUR_SOURCE_ID = 'inland-contour-source'
 const CONTOUR_LAYER_ID = 'inland-contour-layer'
-const USGS_WATEROPS_SITE_ID = '06926000'
 type BaseMapMode = 'streets' | 'topo' | 'satellite' | 'satellite-history'
+const defaultCarouselPaneOrder = ['weather', 'water-ops', 'lake-profile', 'saved-spots'] as const
+type CarouselPaneId = (typeof defaultCarouselPaneOrder)[number]
+
+const lakeProfilesById = new Map(lakeProfiles.map((profile) => [profile.id, profile]))
+let activeLake: LakeProfile = lakeProfiles[0]
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) {
@@ -80,7 +85,7 @@ app.innerHTML = `
         <h1>TideTrail</h1>
       </div>
       <div class="top-nav-meta">
-        <span class="meta-pill">${lakeOfTheOzarks.name}</span>
+        <div id="lake-switcher" class="lake-switcher" role="group" aria-label="Select lake"></div>
         <span class="meta-pill meta-pill-live">Live map session</span>
       </div>
     </header>
@@ -301,8 +306,12 @@ const loadContoursBtnEl = document.querySelector<HTMLButtonElement>('#load-conto
 const contourStatusEl = document.querySelector<HTMLParagraphElement>('#contour-status')
 const accessToggleEl = document.querySelector<HTMLInputElement>('#access-toggle')
 const accessStatusEl = document.querySelector<HTMLParagraphElement>('#access-status')
+const lakeSwitcherEl = document.querySelector<HTMLDivElement>('#lake-switcher')
 if (!centerReadout || !weatherEl || !waterOpsEl || !lakeProfileEl || !mapSpotEditorEl || !mapSpotEditorTitleEl || !mapSpotEditorMetaEl || !mapSpotNameEl || !mapSpotDescriptionEl || !saveMapSpotBtnEl || !cancelMapSpotBtnEl || !savedSpotSelectEl || !goToSavedSpotBtnEl || !spotEditorEl || !spotEditorTitleEl || !spotEditorMetaEl || !spotNameEl || !spotDescriptionEl || !saveSpotBtnEl || !cancelSpotBtnEl || !refreshWeatherBtn || !spotListEl || !toggleControlsBtnEl || !overlayControlsEl || !basemapSelectEl || !basemapStatusEl || !imageryDateEl || !imageryStatusEl || !depthToggleEl || !depthOpacityEl || !depthLabelsToggleEl || !depthStatusEl || !contourToggleEl || !contourUrlEl || !loadContoursBtnEl || !contourStatusEl || !accessToggleEl || !accessStatusEl) {
   throw new Error('Required UI elements are missing')
+}
+if (!lakeSwitcherEl) {
+  throw new Error('Lake switcher is missing')
 }
 
 const centerReadoutElement = centerReadout
@@ -343,13 +352,13 @@ const loadContoursButton = loadContoursBtnEl
 const contourStatus = contourStatusEl
 const accessToggle = accessToggleEl
 const accessStatus = accessStatusEl
+const lakeSwitcher = lakeSwitcherEl
 const carouselTitle = document.querySelector<HTMLHeadingElement>('#carousel-title')
 const carouselPrevButton = document.querySelector<HTMLButtonElement>('#carousel-prev')
 const carouselNextButton = document.querySelector<HTMLButtonElement>('#carousel-next')
 const carouselPanes = Array.from(document.querySelectorAll<HTMLElement>('[data-carousel-pane]'))
 
-const carouselPaneOrder = ['weather', 'water-ops', 'lake-profile', 'saved-spots'] as const
-type CarouselPaneId = (typeof carouselPaneOrder)[number]
+let enabledCarouselPanes: CarouselPaneId[] = [...defaultCarouselPaneOrder]
 
 let activeCarouselIndex = 0
 
@@ -361,11 +370,12 @@ let pendingSpot: SpotDraft | null = null
 let pendingMapSpot: SpotDraft | null = null
 
 function getCarouselPaneId(index: number): CarouselPaneId {
-  return carouselPaneOrder[(index + carouselPaneOrder.length) % carouselPaneOrder.length]
+  return enabledCarouselPanes[(index + enabledCarouselPanes.length) % enabledCarouselPanes.length]
 }
 
 function setCarouselPane(nextPaneId: CarouselPaneId) {
-  activeCarouselIndex = carouselPaneOrder.indexOf(nextPaneId)
+  const nextIndex = enabledCarouselPanes.indexOf(nextPaneId)
+  activeCarouselIndex = nextIndex >= 0 ? nextIndex : 0
 
   for (const pane of carouselPanes) {
     const isActive = pane.dataset.carouselPane === nextPaneId
@@ -373,7 +383,7 @@ function setCarouselPane(nextPaneId: CarouselPaneId) {
     pane.classList.toggle('is-active', isActive)
   }
 
-  const activePaneId = carouselPaneOrder[activeCarouselIndex]
+  const activePaneId = enabledCarouselPanes[activeCarouselIndex]
   carouselTitle!.textContent =
     activePaneId === 'weather'
       ? 'Weather'
@@ -385,7 +395,64 @@ function setCarouselPane(nextPaneId: CarouselPaneId) {
 }
 
 function stepCarousel(direction: 1 | -1) {
+  if (!enabledCarouselPanes.length) {
+    return
+  }
   setCarouselPane(getCarouselPaneId(activeCarouselIndex + direction))
+}
+
+function setEnabledCarouselPanes(panes: CarouselPaneId[]) {
+  enabledCarouselPanes = panes.length ? panes : [...defaultCarouselPaneOrder]
+
+  for (const pane of carouselPanes) {
+    const paneId = pane.dataset.carouselPane as CarouselPaneId
+    const isEnabled = enabledCarouselPanes.includes(paneId)
+    pane.classList.toggle('is-disabled', !isEnabled)
+    if (!isEnabled) {
+      pane.hidden = true
+      pane.classList.remove('is-active')
+    }
+  }
+
+  setCarouselPane(enabledCarouselPanes[0])
+}
+
+function renderLakeSwitcher() {
+  lakeSwitcher.innerHTML = ''
+  for (const profile of lakeProfiles) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = `meta-pill lake-pill${profile.id === activeLake.id ? ' is-active' : ''}`
+    button.setAttribute('data-lake-id', profile.id)
+    button.textContent = profile.name
+    lakeSwitcher.appendChild(button)
+  }
+}
+
+function getActiveUsgsSiteId(): string | null {
+  return activeLake.usgsSiteId ?? null
+}
+
+async function setActiveLake(nextLakeId: string) {
+  const nextLake = lakeProfilesById.get(nextLakeId)
+  if (!nextLake || nextLake.id === activeLake.id) {
+    return
+  }
+
+  activeLake = nextLake
+  renderLakeSwitcher()
+
+  const nextPanes = (activeLake.enabledCarouselPanes ?? [...defaultCarouselPaneOrder]).filter(
+    (pane): pane is CarouselPaneId => defaultCarouselPaneOrder.includes(pane),
+  )
+  setEnabledCarouselPanes(nextPanes)
+
+  map.flyTo({ center: activeLake.mapCenter, zoom: activeLake.defaultZoom, essential: true })
+  clearPendingSpot()
+  clearMapPendingSpot()
+  renderSpots()
+  renderLakeProfile()
+  await refreshIntelData()
 }
 
 carouselPrevButton.addEventListener('click', () => {
@@ -411,8 +478,8 @@ const map = new maplibregl.Map({
       },
     ],
   },
-  center: [-92.705, 38.205],
-  zoom: 9,
+  center: activeLake.mapCenter,
+  zoom: activeLake.defaultZoom,
 })
 
 const depthTileUrl =
@@ -1074,6 +1141,10 @@ function setControlsCollapsed(collapsed: boolean) {
 const markers = new Map<string, maplibregl.Marker>()
 let spots = loadSpots()
 
+function getVisibleSpotsForActiveLake(): FishingSpot[] {
+  return spots.filter((spot) => spot.lakeId === activeLake.id)
+}
+
 function loadSpots(): FishingSpot[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -1082,10 +1153,16 @@ function loadSpots(): FishingSpot[] {
     if (!Array.isArray(parsed)) return []
     return parsed
       .filter((item): item is FishingSpot => {
-        return typeof item.id === 'string' && typeof item.name === 'string' && typeof item.lat === 'number' && typeof item.lon === 'number'
+        return (
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.lat === 'number' &&
+          typeof item.lon === 'number'
+        )
       })
       .map((item) => ({
         ...item,
+        lakeId: typeof item.lakeId === 'string' && item.lakeId ? item.lakeId : lakeProfiles[0].id,
         description: typeof item.description === 'string' ? item.description : '',
       }))
   } catch {
@@ -1120,11 +1197,13 @@ function savePendingSpot() {
         accessType: draft.accessType ?? spot.accessType,
         lat: draft.lat,
         lon: draft.lon,
+        lakeId: activeLake.id,
       }
     })
   } else {
     const newSpot: FishingSpot = {
       id: crypto.randomUUID(),
+      lakeId: activeLake.id,
       name,
       description,
       accessType: draft.accessType,
@@ -1138,7 +1217,7 @@ function savePendingSpot() {
 
   saveSpots()
   renderSpots()
-  goToSpotById(targetSpotId ?? spots[0].id)
+  goToSpotById(targetSpotId ?? getVisibleSpotsForActiveLake()[0]?.id ?? '')
   clearPendingSpot()
 }
 
@@ -1155,6 +1234,7 @@ function saveMapPendingSpot() {
 
   const newSpot: FishingSpot = {
     id: crypto.randomUUID(),
+    lakeId: activeLake.id,
     name,
     description,
     accessType: draft.accessType,
@@ -1204,14 +1284,16 @@ function renderSpots() {
   savedSpotSelect.innerHTML = '<option value="">Jump to spot...</option>'
   spotListElement.innerHTML = ''
 
-  if (!spots.length) {
+  const visibleSpots = getVisibleSpotsForActiveLake()
+
+  if (!visibleSpots.length) {
     const empty = document.createElement('li')
     empty.className = 'empty'
-    empty.textContent = 'No saved spots yet.'
+    empty.textContent = 'No saved spots for this lake yet.'
     spotListElement.appendChild(empty)
   }
 
-  for (const spot of spots) {
+  for (const spot of visibleSpots) {
     const marker = new maplibregl.Marker({ color: spotMarkerColor(spot) })
       .setLngLat([spot.lon, spot.lat])
       .setPopup(
@@ -1257,7 +1339,7 @@ function renderSpots() {
 }
 
 function goToSpotById(id: string) {
-  const spot = spots.find((item) => item.id === id)
+  const spot = spots.find((item) => item.id === id && item.lakeId === activeLake.id)
   if (!spot) {
     return
   }
@@ -1270,7 +1352,7 @@ function openMapPendingSpot(lat: number, lon: number) {
   pendingMapSpot = {
     lat,
     lon,
-    suggestedName: `Spot ${spots.length + 1}`,
+    suggestedName: `Spot ${getVisibleSpotsForActiveLake().length + 1}`,
   }
 
   mapSpotEditor.classList.remove('hidden')
@@ -1387,62 +1469,67 @@ function renderWaterOps(data: WaterOpsData) {
 }
 
 function renderLakeProfile() {
+  const waterSupport = getActiveUsgsSiteId() ? 'Water operations pane active for this lake.' : 'Water operations pane hidden for this lake until a USGS site is configured.'
   lakeProfileElement.innerHTML = `
     <div class="lake-profile-grid">
       <div class="lake-profile-section">
         <span class="lake-profile-label">Region</span>
-        <strong>${lakeOfTheOzarks.region}</strong>
-        <span class="lake-profile-muted">${lakeOfTheOzarks.state.join(', ')}</span>
+        <strong>${activeLake.region}</strong>
+        <span class="lake-profile-muted">${activeLake.state.join(', ')}</span>
       </div>
       <div class="lake-profile-section">
         <span class="lake-profile-label">Primary species</span>
-        <strong>${lakeOfTheOzarks.primarySpecies.join(', ')}</strong>
+        <strong>${activeLake.primarySpecies.join(', ')}</strong>
       </div>
       <div class="lake-profile-section">
         <span class="lake-profile-label">Update cadence</span>
-        <strong>${lakeOfTheOzarks.updateCadence}</strong>
+        <strong>${activeLake.updateCadence}</strong>
+      </div>
+      <div class="lake-profile-section">
+        <span class="lake-profile-label">Data support</span>
+        <strong>${waterSupport}</strong>
       </div>
     </div>
 
     <div class="lake-profile-block">
       <span class="lake-profile-label">Core questions</span>
       <ul class="lake-profile-list">
-        ${lakeOfTheOzarks.coreQuestions.map((question) => `<li>${question}</li>`).join('')}
+        ${activeLake.coreQuestions.map((question) => `<li>${question}</li>`).join('')}
       </ul>
     </div>
 
     <div class="lake-profile-block">
       <span class="lake-profile-label">Intelligence fields</span>
       <ul class="lake-profile-list lake-profile-chip-list">
-        ${lakeOfTheOzarks.intelligenceFields.map((field) => `<li>${field}</li>`).join('')}
+        ${activeLake.intelligenceFields.map((field) => `<li>${field}</li>`).join('')}
       </ul>
     </div>
 
     <div class="lake-profile-block">
       <span class="lake-profile-label">Key zones</span>
       <ul class="lake-profile-list">
-        ${lakeOfTheOzarks.zones.map((zone) => `<li><strong>${zone.name}:</strong> ${zone.description}</li>`).join('')}
+        ${activeLake.zones.map((zone) => `<li><strong>${zone.name}:</strong> ${zone.description}</li>`).join('')}
       </ul>
     </div>
 
     <div class="lake-profile-block">
       <span class="lake-profile-label">Access and orientation</span>
       <ul class="lake-profile-list">
-        ${lakeOfTheOzarks.accessPoints.map((point) => `<li><strong>${point.name}</strong> <span class="lake-profile-muted">(${point.type})</span><br />${point.note}</li>`).join('')}
+        ${activeLake.accessPoints.map((point) => `<li><strong>${point.name}</strong> <span class="lake-profile-muted">(${point.type})</span><br />${point.note}</li>`).join('')}
       </ul>
     </div>
 
     <div class="lake-profile-block">
       <span class="lake-profile-label">Seasonal notes</span>
       <ul class="lake-profile-list">
-        ${lakeOfTheOzarks.seasonalNotes.map((note) => `<li>${note}</li>`).join('')}
+        ${activeLake.seasonalNotes.map((note) => `<li>${note}</li>`).join('')}
       </ul>
     </div>
 
     <div class="lake-profile-block">
       <span class="lake-profile-label">Source notes</span>
       <ul class="lake-profile-list">
-        ${lakeOfTheOzarks.sourceNotes.map((note) => `<li>${note}</li>`).join('')}
+        ${activeLake.sourceNotes.map((note) => `<li>${note}</li>`).join('')}
       </ul>
     </div>
   `
@@ -1470,11 +1557,17 @@ function extractLatestAndFirst(values: Array<{ value: string; dateTime: string }
 }
 
 async function fetchWaterOperations() {
+  const usgsSiteId = getActiveUsgsSiteId()
+  if (!usgsSiteId) {
+    waterOpsElement.innerHTML = '<p class="muted">Water operations are not configured yet for this lake.</p>'
+    return
+  }
+
   waterOpsElement.innerHTML = '<p>Loading water operations...</p>'
 
   const url = new URL('https://waterservices.usgs.gov/nwis/iv/')
   url.searchParams.set('format', 'json')
-  url.searchParams.set('sites', USGS_WATEROPS_SITE_ID)
+  url.searchParams.set('sites', usgsSiteId)
   url.searchParams.set('parameterCd', '00060,00065')
   url.searchParams.set('period', 'P2D')
 
@@ -1576,7 +1669,7 @@ spotListElement.addEventListener('click', (event) => {
       return
     }
 
-    spots = spots.filter((spot) => spot.id !== id)
+    spots = spots.filter((spot) => !(spot.id === id && spot.lakeId === activeLake.id))
     saveSpots()
     renderSpots()
     return
@@ -1596,7 +1689,7 @@ spotListElement.addEventListener('click', (event) => {
       return
     }
 
-    const spot = spots.find((item) => item.id === id)
+    const spot = spots.find((item) => item.id === id && item.lakeId === activeLake.id)
     if (!spot) {
       return
     }
@@ -1648,6 +1741,21 @@ cancelMapSpotButton.addEventListener('click', () => {
 
 refreshWeatherButton.addEventListener('click', () => {
   void refreshIntelData()
+})
+
+lakeSwitcher.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement
+  const button = target.closest<HTMLButtonElement>('[data-lake-id]')
+  if (!button) {
+    return
+  }
+
+  const nextLakeId = button.dataset.lakeId
+  if (!nextLakeId) {
+    return
+  }
+
+  void setActiveLake(nextLakeId)
 })
 
 basemapSelect.addEventListener('change', () => {
@@ -1735,6 +1843,8 @@ map.on('load', () => {
   setControlsCollapsed(true)
   imageryDate.value = satelliteHistoryDate
   basemapSelect.value = 'satellite'
+  renderLakeSwitcher()
+  setEnabledCarouselPanes(activeLake.enabledCarouselPanes ?? [...defaultCarouselPaneOrder])
   addBaseMaps()
   setBaseMap(basemapSelect.value as BaseMapMode)
   addDepthOverlay()
