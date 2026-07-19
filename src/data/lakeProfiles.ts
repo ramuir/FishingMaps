@@ -16,6 +16,10 @@ export type LakeProfile = {
   name: string
   region: string
   state: string[]
+  mapCenter: [number, number]
+  defaultZoom: number
+  usgsSiteId?: string
+  enabledCarouselPanes?: Array<'weather' | 'water-ops' | 'lake-profile' | 'saved-spots'>
   primarySpecies: string[]
   coreQuestions: string[]
   intelligenceFields: string[]
@@ -24,6 +28,7 @@ export type LakeProfile = {
   seasonalNotes: string[]
   updateCadence: string
   sourceNotes: string[]
+  extensions?: Record<string, unknown>
 }
 
 export const lakeOfTheOzarks: LakeProfile = {
@@ -31,6 +36,10 @@ export const lakeOfTheOzarks: LakeProfile = {
   name: 'Lake of the Ozarks',
   region: 'Central Missouri',
   state: ['Missouri'],
+  mapCenter: [-92.705, 38.205],
+  defaultZoom: 9,
+  usgsSiteId: '06926000',
+  enabledCarouselPanes: ['weather', 'water-ops', 'lake-profile', 'saved-spots'],
   primarySpecies: ['Largemouth bass', 'Spotted bass', 'Crappie', 'Catfish'],
   coreQuestions: [
     'Which arms, coves, and main-channel stretches are most favorable right now?',
@@ -95,6 +104,86 @@ export const lakeOfTheOzarks: LakeProfile = {
     'Prefer source-attributed notes over generic summaries.',
     'Use the same schema for a second Midwest lake before adding lake-specific fields.',
   ],
+  extensions: {
+    lakeCode: 'LOTO',
+    primaryDam: 'Bagnell Dam',
+  },
 }
 
-export const lakeProfiles: LakeProfile[] = [lakeOfTheOzarks]
+export const grandLakeOfTheCherokees: LakeProfile = {
+  id: 'grand-lake-of-the-cherokees',
+  name: 'Grand Lake of the Cherokees',
+  region: 'Northeast Oklahoma',
+  state: ['Oklahoma'],
+  mapCenter: [-94.95, 36.49],
+  defaultZoom: 9,
+  enabledCarouselPanes: ['weather', 'lake-profile', 'saved-spots'],
+  primarySpecies: ['Largemouth bass', 'Spotted bass', 'Crappie', 'Catfish', 'White bass'],
+  coreQuestions: [
+    'Which creek arms and points are active by wind and bait movement right now?',
+    'Which ramps and marinas stay practical for current trip timing and traffic?',
+    'Which structural transitions (rock, timber, ledge) are highest-probability under current conditions?',
+  ],
+  intelligenceFields: [
+    'Structure-first waypoint classes',
+    'Wind-exposure by arm and point',
+    'Ramp and marina operability notes',
+    'Seasonal movement zones',
+    'Source-attributed local pattern notes',
+  ],
+  accessPoints: [
+    {
+      name: 'Pensacola Dam reference area',
+      type: 'bridge',
+      lat: 36.515,
+      lon: -95.034,
+      note: 'Reference orientation point near lower-lake dam influence.',
+    },
+    {
+      name: 'Public ramp cluster example',
+      type: 'ramp',
+      lat: 36.475,
+      lon: -94.98,
+      note: 'Template ramp cluster entry for launch feasibility and parking notes.',
+    },
+    {
+      name: 'Marina/service hub example',
+      type: 'marina',
+      lat: 36.448,
+      lon: -94.973,
+      note: 'Template marina entry for fuel, supplies, and service readiness.',
+    },
+  ],
+  zones: [
+    {
+      name: 'Lower lake',
+      description: 'Open-water influence with stronger wind exposure and navigation emphasis.',
+    },
+    {
+      name: 'Mid-lake creek arms',
+      description: 'Key transition zones for seasonal movement and structure targeting.',
+    },
+    {
+      name: 'Upper riverine segments',
+      description: 'Higher color/current variability and changing shallow structure opportunities.',
+    },
+  ],
+  seasonalNotes: [
+    'Spring: target protected spawning pockets and first break transitions nearby.',
+    'Summer: prioritize structure shade windows and low-light feeding edges.',
+    'Fall: focus bait migration routes, wind-blown banks, and creek-entry points.',
+    'Winter: narrow efforts to stable deeper structure and reliable current breaks.',
+  ],
+  updateCadence: 'Refresh weather and access conditions daily; update structure notes with verified field observations.',
+  sourceNotes: [
+    'Treat all external lake data as provisional until source and timestamp are clear.',
+    'Use the same core schema while allowing lake-specific extension fields.',
+    'Prefer practical fishing decisions over encyclopedic lake coverage.',
+  ],
+  extensions: {
+    lakeCode: 'GRDA',
+    damContext: 'Pensacola Dam operations may affect local conditions.',
+  },
+}
+
+export const lakeProfiles: LakeProfile[] = [lakeOfTheOzarks, grandLakeOfTheCherokees]

@@ -107,6 +107,12 @@ a {
   background: linear-gradient(90deg, transparent, rgba(66, 231, 255, 0.08), transparent);
   transform: translateX(-60%);
   animation: sweep 14s linear infinite;
+  pointer-events: none;
+}
+
+.top-nav > * {
+  position: relative;
+  z-index: 1;
 }
 
 .brand-block {
@@ -136,6 +142,31 @@ a {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.lake-switcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lake-pill {
+  appearance: none;
+  border: 1px solid rgba(66, 231, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(14, 28, 43, 0.75);
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #cfe9ff;
+  cursor: pointer;
+}
+
+.lake-pill.is-active {
+  border-color: rgba(169, 255, 90, 0.55);
+  color: #e6ffbf;
+  background: rgba(46, 96, 25, 0.24);
 }
 
 .meta-pill {
