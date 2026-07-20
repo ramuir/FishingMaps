@@ -488,6 +488,218 @@ a {
   background: rgba(11, 21, 34, 0.84);
 }
 
+.lake-profile-topic-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.lake-detail-topic {
+  border: 1px solid rgba(66, 231, 255, 0.12);
+  border-radius: 12px;
+  padding: 8px 9px;
+  background: rgba(11, 21, 34, 0.84);
+}
+
+.lake-detail-topic-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lake-detail-topic-button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.lake-detail-topic-button:not(:disabled):hover .lake-detail-topic-head,
+.lake-detail-topic-button:not(:disabled):focus-visible .lake-detail-topic-head {
+  color: #f0fbff;
+}
+
+.lake-detail-topic-button:not(:disabled):hover .lake-detail-focus,
+.lake-detail-topic-button:not(:disabled):focus-visible .lake-detail-focus {
+  background: rgba(66, 231, 255, 0.18);
+}
+
+.lake-detail-topic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.lake-detail-topic p {
+  margin: 0;
+  color: #d9e9f4;
+  line-height: 1.35;
+}
+
+.lake-detail-focus {
+  padding: 2px 7px;
+  font-size: 0.64rem;
+}
+
+.lake-detail-topic.is-map-active {
+  border-color: rgba(30, 230, 200, 0.6);
+  background: rgba(11, 42, 42, 0.9);
+  box-shadow: inset 3px 0 0 var(--accent-strong);
+}
+
+.lake-detail-topic.is-map-active .lake-detail-focus {
+  background: rgba(30, 230, 200, 0.22);
+  color: #dffff9;
+}
+
+.lake-detail-topic.is-map-unavailable .lake-detail-focus {
+  border-color: rgba(255, 211, 106, 0.25);
+  color: #f0c85d;
+}
+
+.lake-detail-map-status {
+  margin-top: 6px !important;
+  color: var(--muted) !important;
+  font-size: 0.7rem;
+}
+
+.lake-topic-focus-marker {
+  position: relative;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(7, 16, 26, 0.92);
+  color: #f3fdff;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 10px 22px rgba(0, 0, 0, 0.34);
+}
+
+.lake-topic-focus-marker:focus-visible {
+  outline: none;
+}
+
+.lake-topic-focus-marker::before,
+.lake-topic-focus-marker::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  margin: auto;
+  border-radius: 999px;
+}
+
+.lake-topic-focus-marker::before {
+  top: -10px;
+  width: 10px;
+  height: 10px;
+  transform: translateX(-50%);
+  background: var(--accent-strong);
+  box-shadow: 0 0 0 3px rgba(30, 230, 200, 0.24), 0 0 18px rgba(30, 230, 200, 0.5);
+}
+
+.lake-topic-focus-marker::after {
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(30, 230, 200, 0.58);
+  animation: topic-focus-pulse 1.8s ease-out infinite;
+}
+
+.lake-topic-focus-marker.focus-mile {
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(66, 231, 255, 0.32);
+  background: rgba(7, 21, 34, 0.96);
+}
+
+.lake-topic-focus-marker.focus-marina::before {
+  background: #3bb6ff;
+}
+
+.lake-topic-focus-marker.focus-ramp::before {
+  background: #7cf29f;
+}
+
+.lake-topic-focus-marker.focus-resort::before {
+  background: #f0c85d;
+}
+
+.lake-topic-focus-marker.focus-cove::before {
+  background: #ff7e8b;
+}
+
+.lake-topic-focus-marker.focus-shoreline::before {
+  background: #f0c85d;
+}
+
+.lake-topic-focus-marker.focus-mile::before {
+  top: -8px;
+  width: 14px;
+  height: 14px;
+  background: #8fe9ff;
+}
+
+.lake-topic-focus-marker.focus-mile::after {
+  top: -8px;
+  width: 28px;
+  height: 28px;
+}
+
+.lake-topic-focus-marker.focus-marina,
+.lake-topic-focus-marker.focus-ramp,
+.lake-topic-focus-marker.focus-resort,
+.lake-topic-focus-marker.focus-cove,
+.lake-topic-focus-marker.focus-shoreline {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.lake-topic-focus-marker.focus-marina,
+.lake-topic-focus-marker.focus-ramp,
+.lake-topic-focus-marker.focus-resort,
+.lake-topic-focus-marker.focus-cove,
+.lake-topic-focus-marker.focus-shoreline,
+.lake-topic-focus-marker.focus-mile {
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.lake-topic-focus-marker.focus-marina:hover,
+.lake-topic-focus-marker.focus-ramp:hover,
+.lake-topic-focus-marker.focus-resort:hover,
+.lake-topic-focus-marker.focus-cove:hover,
+.lake-topic-focus-marker.focus-shoreline:hover,
+.lake-topic-focus-marker.focus-mile:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 12px 24px rgba(0, 0, 0, 0.38);
+}
+
+@keyframes topic-focus-pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.95;
+  }
+  70% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
 .lake-profile::-webkit-scrollbar,
 .water-ops::-webkit-scrollbar,
 .spot-list::-webkit-scrollbar {

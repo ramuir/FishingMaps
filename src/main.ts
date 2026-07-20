@@ -1,7 +1,7 @@
 import './style.css'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { lakeProfiles, type LakeProfile } from './data/lakeProfiles'
+import { lakeProfiles, type LakeDetailTopic, type LakeProfile } from './data/lakeProfiles'
 import { createProviderAdapters, type AccessPoiElement, type WaterOpsSeries } from './providers/providerAdapters'
 
 type FishingSpot = {
@@ -388,6 +388,106 @@ const accessToggle = accessToggleEl
 const accessStatus = accessStatusEl
 const lakeSwitcher = lakeSwitcherEl
 const carouselTitle = document.querySelector<HTMLHeadingElement>('#carousel-title')
+
+type LakeDetailMapFocus = NonNullable<LakeDetailTopic['mapFocus']>
+
+type TopicFocusMarker = maplibregl.Marker
+
+let topicFocusMarkers: TopicFocusMarker[] = []
+let activeTopicFocus: LakeDetailMapFocus | null = null
+let topicFocusRequestToken = 0
+
+function clearTopicFocusMarkers() {
+  for (const marker of topicFocusMarkers) {
+    marker.remove()
+  }
+  topicFocusMarkers = []
+}
+
+function clearTopicFocusOverlay() {
+  topicFocusRequestToken += 1
+  clearTopicFocusMarkers()
+  activeTopicFocus = null
+}
+
+function createTopicMarker(lng: number, lat: number, label: string, toneClass: string, accessibleLabel = label) {
+  const markerElement = document.createElement('button')
+  markerElement.type = 'button'
+  markerElement.className = `lake-topic-focus-marker ${toneClass}`
+  markerElement.setAttribute('aria-label', accessibleLabel)
+  markerElement.title = accessibleLabel
+  markerElement.textContent = label
+  const marker = new maplibregl.Marker({ element: markerElement, anchor: 'bottom' })
+    .setLngLat([lng, lat])
+    .addTo(map)
+  markerElement.addEventListener('click', (event) => {
+    event.stopPropagation()
+  })
+  topicFocusMarkers.push(marker)
+}
+
+async function renderTopicFocusOverlay(topic: LakeDetailTopic) {
+  const focus = topic.mapFocus
+  if (!focus) {
+    return
+  }
+
+  if (activeTopicFocus === focus) {
+    clearTopicFocusOverlay()
+    renderLakeProfile()
+    return
+  }
+
+  clearTopicFocusOverlay()
+
+  if (focus !== 'access') {
+    return
+  }
+
+  activeTopicFocus = focus
+  renderLakeProfile()
+
+  const profileAccessPoints = activeLake.accessPoints
+    .filter((point) => point.type === 'ramp' || point.type === 'marina' || point.type === 'resort')
+
+  if (!profileAccessPoints.length) {
+    accessStatus.textContent = 'No curated access coordinates are loaded for this lake yet.'
+    return
+  }
+
+  const bounds = new maplibregl.LngLatBounds()
+  for (const point of profileAccessPoints) {
+    const accessType: AccessPoiType = point.type === 'marina' || point.type === 'ramp' || point.type === 'resort'
+      ? point.type
+      : 'ramp'
+    createTopicMarker(point.lon, point.lat, formatAccessType(accessType), `focus-${accessType}`, point.name)
+    bounds.extend([point.lon, point.lat])
+  }
+
+  if (profileAccessPoints.length === 1) {
+    map.flyTo({ center: [profileAccessPoints[0].lon, profileAccessPoints[0].lat], zoom: Math.max(activeLake.defaultZoom + 1.5, 11), essential: true })
+  } else {
+    map.fitBounds(bounds, { padding: 80, maxZoom: 12, essential: true })
+  }
+
+  accessStatus.textContent = `Lake Details is showing ${profileAccessPoints.length} curated access points from the lake profile. These are durable coordinates, not live operability checks.`
+}
+
+lakeProfileElement.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement | null
+  const topicButton = target?.closest<HTMLButtonElement>('[data-lake-topic-focus]')
+  if (!topicButton) {
+    return
+  }
+
+  const focus = topicButton.dataset.lakeTopicFocus as LakeDetailMapFocus | undefined
+  const topic = activeLake.detailTopics.find((detailTopic) => detailTopic.mapFocus === focus)
+  if (!focus || !topic) {
+    return
+  }
+
+  void renderTopicFocusOverlay(topic)
+})
 const carouselPrevButton = document.querySelector<HTMLButtonElement>('#carousel-prev')
 const carouselNextButton = document.querySelector<HTMLButtonElement>('#carousel-next')
 const carouselPanes = Array.from(document.querySelectorAll<HTMLElement>('[data-carousel-pane]'))
@@ -482,6 +582,7 @@ async function setActiveLake(nextLakeId: string) {
   setEnabledCarouselPanes(nextPanes)
 
   map.flyTo({ center: activeLake.mapCenter, zoom: activeLake.defaultZoom, essential: true })
+  clearTopicFocusOverlay()
   clearPendingSpot()
   clearMapPendingSpot()
   renderSpots()
@@ -1122,6 +1223,7 @@ function setControlsCollapsed(collapsed: boolean) {
   toggleControlsButton.classList.toggle('is-open', !collapsed)
 }
 
+
 const markers = new Map<string, maplibregl.Marker>()
 let spots = loadSpots()
 
@@ -1592,8 +1694,37 @@ function renderWaterOps(data: WaterOpsData, detail?: string) {
   `
 }
 
+function getTopicMapDataStatus(topic: LakeDetailTopic): { available: boolean; label: string; detail: string } {
+  if (topic.mapFocus === 'access') {
+    return {
+      available: true,
+      label: activeTopicFocus === 'access' ? 'Map on' : 'Map available',
+      detail: 'OpenStreetMap coordinates for mapped ramps, marinas, and resorts. Public ownership and current operability are not verified.',
+    }
+  }
+
+  const missingDataByFocus: Partial<Record<LakeDetailMapFocus, string>> = {
+    'mile-marker': 'Needs a verified lake mile-marker coordinate dataset.',
+    arm: 'Needs verified named-arm polygon or centerline geometry.',
+    hotspot: 'Needs source-attributed fishing-cove coordinates and evidence.',
+    cove: 'Needs source-attributed fishing-cove coordinates and evidence.',
+    traffic: 'Needs measured or source-attributed boat-traffic observations by location and time.',
+    shoreline: 'Needs verified public shoreline, beach, or bank-fishing access coordinates.',
+    wind: 'Needs spatial wind observations or a validated lake wind-exposure model; one weather point is not enough.',
+    structure: 'Needs verified structure coordinates or contour-derived features.',
+    zone: 'Needs verified zone geometry.',
+    marker: 'Needs verified marker coordinates.',
+  }
+
+  return {
+    available: false,
+    label: 'Map data needed',
+    detail: topic.mapFocus ? missingDataByFocus[topic.mapFocus] ?? 'No verified map dataset is connected.' : 'No map behavior is defined.',
+  }
+}
+
 function renderLakeProfile() {
-  const waterSupport = getActiveUsgsSiteId() ? 'Water operations pane active for this lake.' : 'Water operations pane hidden for this lake until a USGS site is configured.'
+  const waterSupport = getActiveUsgsSiteId() ? 'Live water operations available' : 'Weather-only lake profile'
   lakeProfileElement.innerHTML = `
     <div class="lake-profile-grid">
       <div class="lake-profile-section">
@@ -1606,26 +1737,35 @@ function renderLakeProfile() {
         <strong>${activeLake.primarySpecies.join(', ')}</strong>
       </div>
       <div class="lake-profile-section">
-        <span class="lake-profile-label">Update cadence</span>
-        <strong>${activeLake.updateCadence}</strong>
-      </div>
-      <div class="lake-profile-section">
-        <span class="lake-profile-label">Data support</span>
+        <span class="lake-profile-label">Live data</span>
         <strong>${waterSupport}</strong>
       </div>
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Core questions</span>
+      <span class="lake-profile-label">Historical fishing tips</span>
       <ul class="lake-profile-list">
-        ${activeLake.coreQuestions.map((question) => `<li>${question}</li>`).join('')}
+        ${(activeLake.historicalFishingTips ?? []).map((tip) => `<li>${tip}</li>`).join('') || '<li>No historical fishing tips recorded yet.</li>'}
       </ul>
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Intelligence fields</span>
-      <ul class="lake-profile-list lake-profile-chip-list">
-        ${activeLake.intelligenceFields.map((field) => `<li>${field}</li>`).join('')}
+      <span class="lake-profile-label">Lake detail topics</span>
+      <ul class="lake-profile-list lake-profile-topic-list">
+        ${(activeLake.detailTopics ?? []).map((topic) => {
+          const mapStatus = getTopicMapDataStatus(topic)
+          const isActive = mapStatus.available && activeTopicFocus === topic.mapFocus
+          return `<li class="lake-detail-topic${isActive ? ' is-map-active' : ''}${mapStatus.available ? '' : ' is-map-unavailable'}">
+          <button type="button" class="lake-detail-topic-button" data-lake-topic-focus="${topic.mapFocus ?? ''}" ${mapStatus.available ? '' : 'disabled'} aria-pressed="${isActive}" aria-label="${isActive ? 'Remove' : 'Show'} ${topic.label} on map">
+            <div class="lake-detail-topic-head">
+              <strong>${topic.label}</strong>
+              <span class="spot-type-badge lake-detail-focus">${mapStatus.label}</span>
+            </div>
+            <p>${topic.answer}</p>
+            <p class="lake-detail-map-status">${mapStatus.detail}</p>
+          </button>
+        </li>`
+        }).join('') || '<li>No lake detail topics recorded yet.</li>'}
       </ul>
     </div>
 
@@ -1647,13 +1787,6 @@ function renderLakeProfile() {
       <span class="lake-profile-label">Seasonal notes</span>
       <ul class="lake-profile-list">
         ${activeLake.seasonalNotes.map((note) => `<li>${note}</li>`).join('')}
-      </ul>
-    </div>
-
-    <div class="lake-profile-block">
-      <span class="lake-profile-label">Source notes</span>
-      <ul class="lake-profile-list">
-        ${activeLake.sourceNotes.map((note) => `<li>${note}</li>`).join('')}
       </ul>
     </div>
   `

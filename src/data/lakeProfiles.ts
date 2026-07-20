@@ -11,6 +11,12 @@ export type LakeZone = {
   description: string
 }
 
+export type LakeDetailTopic = {
+  label: string
+  answer: string
+  mapFocus?: 'access' | 'marker' | 'mile-marker' | 'cove' | 'hotspot' | 'zone' | 'arm' | 'shoreline' | 'traffic' | 'structure' | 'wind'
+}
+
 export type LakeProfile = {
   id: string
   name: string
@@ -21,8 +27,8 @@ export type LakeProfile = {
   usgsSiteId?: string
   enabledCarouselPanes?: Array<'weather' | 'water-ops' | 'lake-profile' | 'saved-spots'>
   primarySpecies: string[]
-  coreQuestions: string[]
-  intelligenceFields: string[]
+  historicalFishingTips?: string[]
+  detailTopics: LakeDetailTopic[]
   accessPoints: LakeAccessPoint[]
   zones: LakeZone[]
   seasonalNotes: string[]
@@ -41,19 +47,42 @@ export const lakeOfTheOzarks: LakeProfile = {
   usgsSiteId: '06926000',
   enabledCarouselPanes: ['weather', 'water-ops', 'lake-profile', 'saved-spots'],
   primarySpecies: ['Largemouth bass', 'Spotted bass', 'Crappie', 'Catfish'],
-  coreQuestions: [
-    'Which arms, coves, and main-channel stretches are most favorable right now?',
-    'What launch, traffic, and wind conditions matter most for this trip window?',
-    'Where are the practical access points, services, and hazard-adjacent areas?',
+  historicalFishingTips: [
+    'Protected coves and dock shade are often higher-value targets when traffic, wind, or bright conditions push fish off open water.',
+    'Main-lake points and channel-adjacent structure matter when wind and bait movement are active.',
+    'Busy recreation periods can shift the best bite windows toward early, late, or less-traveled pockets.',
   ],
-  intelligenceFields: [
-    'Access points and services',
-    'Mile-marker references',
-    'Major coves and arm clusters',
-    'Busy-time and holiday traffic risk',
-    'Shoreline access constraints',
-    'Water clarity and wind exposure by segment',
-    'Seasonal presentation notes with provenance',
+  detailTopics: [
+    {
+      label: 'Access points and services',
+      answer: 'Show mapped ramps, marinas, and resorts near the lake. Verify public ownership, operating status, fees, and launch conditions before relying on a location.',
+      mapFocus: 'access',
+    },
+    {
+      label: 'Mile-marker references',
+      answer: 'Mile markers are most useful for main-channel orientation and traffic talk, especially on the lower and mid-lake stretches.',
+      mapFocus: 'mile-marker',
+    },
+    {
+      label: 'Major coves and arm clusters',
+      answer: 'Protected coves and major arms are strong starting zones when wind or traffic pushes fish out of open water.',
+      mapFocus: 'hotspot',
+    },
+    {
+      label: 'Busy-time and holiday traffic risk',
+      answer: 'Weekend and holiday traffic can change both access and bite timing; early and late windows usually help.',
+      mapFocus: 'traffic',
+    },
+    {
+      label: 'Shoreline access constraints',
+      answer: 'Shoreline access varies by stretch, so point-specific launch and bank access should be verified before planning around them.',
+      mapFocus: 'shoreline',
+    },
+    {
+      label: 'Water clarity and wind exposure by segment',
+      answer: 'Wind-exposed main-lake segments mix and stain faster, while protected arms and pockets hold more stable water.',
+      mapFocus: 'wind',
+    },
   ],
   accessPoints: [
     {
@@ -64,18 +93,53 @@ export const lakeOfTheOzarks: LakeProfile = {
       note: 'Reference point for the lower lake and a useful orientation landmark.',
     },
     {
-      name: 'Public ramp cluster example',
+      name: 'Lower lake slipway west',
       type: 'ramp',
-      lat: 38.167,
-      lon: -92.635,
-      note: 'Template entry for a verified public launch point and parking notes.',
+      lat: 38.1738439,
+      lon: -92.6896521,
+      note: 'OpenStreetMap slipway coordinate on the lower lake.',
     },
     {
-      name: 'Marina/service hub example',
-      type: 'marina',
-      lat: 38.193,
-      lon: -92.689,
-      note: 'Template entry for fuel, bait, transient slip, and service context.',
+      name: 'Lower lake slipway east',
+      type: 'ramp',
+      lat: 38.1867765,
+      lon: -92.6915618,
+      note: 'OpenStreetMap slipway coordinate near the lower lake main corridor.',
+    },
+    {
+      name: 'Main channel slipway',
+      type: 'ramp',
+      lat: 38.1997958,
+      lon: -92.6190477,
+      note: 'OpenStreetMap slipway coordinate near the main channel.',
+    },
+    {
+      name: 'Public slipway at lower-lake west bank',
+      type: 'ramp',
+      lat: 38.1731536,
+      lon: -92.7332525,
+      note: 'OpenStreetMap slipway with access=yes and fee=no in the source tags.',
+    },
+    {
+      name: 'Mid-lake slipway',
+      type: 'ramp',
+      lat: 38.1906854,
+      lon: -92.6026036,
+      note: 'OpenStreetMap slipway coordinate on the mid-lake stretch.',
+    },
+    {
+      name: 'Lower-lake slipway south',
+      type: 'ramp',
+      lat: 38.1892702,
+      lon: -92.6885042,
+      note: 'OpenStreetMap slipway coordinate near the lower-lake bend.',
+    },
+    {
+      name: 'Lower-lake slipway north',
+      type: 'ramp',
+      lat: 38.2053906,
+      lon: -92.7449,
+      note: 'OpenStreetMap slipway coordinate on the western lower lake.',
     },
   ],
   zones: [
@@ -119,17 +183,37 @@ export const grandLakeOfTheCherokees: LakeProfile = {
   defaultZoom: 9,
   enabledCarouselPanes: ['weather', 'lake-profile', 'saved-spots'],
   primarySpecies: ['Largemouth bass', 'Spotted bass', 'Crappie', 'Catfish', 'White bass'],
-  coreQuestions: [
-    'Which creek arms and points are active by wind and bait movement right now?',
-    'Which ramps and marinas stay practical for current trip timing and traffic?',
-    'Which structural transitions (rock, timber, ledge) are highest-probability under current conditions?',
+  historicalFishingTips: [
+    'Wind-blown points and creek-arm transitions are often better starting points than calm dead-water areas.',
+    'Shallow-to-deep structure changes can matter more than exact map labels when bait and wind are moving.',
+    'If current is present, look for current breaks, protected edges, and areas where bait can bunch up.',
   ],
-  intelligenceFields: [
-    'Structure-first waypoint classes',
-    'Wind-exposure by arm and point',
-    'Ramp and marina operability notes',
-    'Seasonal movement zones',
-    'Source-attributed local pattern notes',
+  detailTopics: [
+    {
+      label: 'Structure-first waypoint classes',
+      answer: 'Rock, timber, and ledge transitions are core targets, especially near creek entries and travel corridors.',
+      mapFocus: 'structure',
+    },
+    {
+      label: 'Wind-exposure by arm and point',
+      answer: 'Wind-blown points and transitions are often better starting points than calm dead-water on active days.',
+      mapFocus: 'wind',
+    },
+    {
+      label: 'Ramp and marina operability notes',
+      answer: 'Show mapped ramps, marinas, and resorts near the lake. Verify public ownership, operating status, fees, and launch conditions before relying on a location.',
+      mapFocus: 'access',
+    },
+    {
+      label: 'Seasonal movement zones',
+      answer: 'Lower lake, mid-lake arms, and upper riverine stretches each support different seasonal movement patterns.',
+      mapFocus: 'arm',
+    },
+    {
+      label: 'Source-attributed local pattern notes',
+      answer: 'Local pattern notes should remain source-attributed and specific to the lake or trip window.',
+      mapFocus: 'zone',
+    },
   ],
   accessPoints: [
     {
@@ -140,18 +224,18 @@ export const grandLakeOfTheCherokees: LakeProfile = {
       note: 'Reference orientation point near lower-lake dam influence.',
     },
     {
-      name: 'Public ramp cluster example',
+      name: 'Lower-lake slipway east',
       type: 'ramp',
-      lat: 36.475,
-      lon: -94.98,
-      note: 'Template ramp cluster entry for launch feasibility and parking notes.',
+      lat: 36.4773168,
+      lon: -95.0257775,
+      note: 'OpenStreetMap slipway coordinate from the lower lake corridor.',
     },
     {
-      name: 'Marina/service hub example',
-      type: 'marina',
-      lat: 36.448,
-      lon: -94.973,
-      note: 'Template marina entry for fuel, supplies, and service readiness.',
+      name: 'Lower-lake slipway north',
+      type: 'ramp',
+      lat: 36.512228,
+      lon: -94.9858516,
+      note: 'OpenStreetMap slipway coordinate near the dam-influenced section.',
     },
   ],
   zones: [
