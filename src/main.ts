@@ -2,6 +2,7 @@ import './style.css'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { lakeProfiles, type LakeProfile } from './data/lakeProfiles'
+import { createProviderAdapters, type AccessPoiElement, type WaterOpsSeries } from './providers/providerAdapters'
 
 type FishingSpot = {
   id: string
@@ -48,6 +49,31 @@ type AccessPoi = {
   details: string
 }
 
+type ProviderKey = 'weather' | 'water-ops' | 'access-poi' | 'contour-geojson' | 'depth-sample'
+type ProviderRuntimeState = 'idle' | 'loading' | 'fresh' | 'stale' | 'unavailable' | 'circuit-open'
+
+type ProviderPolicy = {
+  timeoutMs: number
+  retries: number
+  failureThreshold: number
+  circuitOpenMs: number
+  staleTtlMs: number
+}
+
+type ProviderRuntime = {
+  state: ProviderRuntimeState
+  consecutiveFailures: number
+  lastError: string | null
+  lastSuccessAt: number | null
+  lastAttemptAt: number | null
+  circuitOpenUntil: number | null
+}
+
+type GeoJsonFeatureCollection = {
+  type: 'FeatureCollection'
+  features: Array<{ geometry?: { type?: string } }>
+}
+
 const STORAGE_KEY = 'fishing-map-mvp-spots'
 const DEPTH_SOURCE_ID = 'gebco-depth-source'
 const DEPTH_LAYER_ID = 'gebco-depth-layer'
@@ -68,6 +94,14 @@ const CONTOUR_LAYER_ID = 'inland-contour-layer'
 type BaseMapMode = 'streets' | 'topo' | 'satellite' | 'satellite-history'
 const defaultCarouselPaneOrder = ['weather', 'water-ops', 'lake-profile', 'saved-spots'] as const
 type CarouselPaneId = (typeof defaultCarouselPaneOrder)[number]
+
+const providerPolicies: Record<ProviderKey, ProviderPolicy> = {
+  weather: { timeoutMs: 7000, retries: 1, failureThreshold: 3, circuitOpenMs: 120000, staleTtlMs: 900000 },
+  'water-ops': { timeoutMs: 9000, retries: 1, failureThreshold: 3, circuitOpenMs: 120000, staleTtlMs: 900000 },
+  'access-poi': { timeoutMs: 10000, retries: 1, failureThreshold: 4, circuitOpenMs: 180000, staleTtlMs: 300000 },
+  'contour-geojson': { timeoutMs: 12000, retries: 0, failureThreshold: 2, circuitOpenMs: 120000, staleTtlMs: 0 },
+  'depth-sample': { timeoutMs: 10000, retries: 0, failureThreshold: 3, circuitOpenMs: 120000, staleTtlMs: 0 },
+}
 
 const lakeProfilesById = new Map(lakeProfiles.map((profile) => [profile.id, profile]))
 let activeLake: LakeProfile = lakeProfiles[0]
@@ -493,11 +527,18 @@ let accessFetchDebounceId: number | null = null
 let lastAccessSignature = ''
 let lastAccessLoadedAt = 0
 const accessCache = new Map<string, AccessPoi[]>()
-const accessEndpoints = [
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass-api.de/api/interpreter',
-  'https://lz4.overpass-api.de/api/interpreter',
-]
+const providerAdapters = createProviderAdapters()
+
+const providerRuntime: Record<ProviderKey, ProviderRuntime> = {
+  weather: { state: 'idle', consecutiveFailures: 0, lastError: null, lastSuccessAt: null, lastAttemptAt: null, circuitOpenUntil: null },
+  'water-ops': { state: 'idle', consecutiveFailures: 0, lastError: null, lastSuccessAt: null, lastAttemptAt: null, circuitOpenUntil: null },
+  'access-poi': { state: 'idle', consecutiveFailures: 0, lastError: null, lastSuccessAt: null, lastAttemptAt: null, circuitOpenUntil: null },
+  'contour-geojson': { state: 'idle', consecutiveFailures: 0, lastError: null, lastSuccessAt: null, lastAttemptAt: null, circuitOpenUntil: null },
+  'depth-sample': { state: 'idle', consecutiveFailures: 0, lastError: null, lastSuccessAt: null, lastAttemptAt: null, circuitOpenUntil: null },
+}
+
+let weatherCache: { data: WeatherData; cachedAt: number } | null = null
+let waterOpsCache: { data: WaterOpsData; cachedAt: number } | null = null
 
 map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
@@ -793,21 +834,7 @@ function getAccessSignature() {
   ].join('|')
 }
 
-function accessQueryForBBox([south, west, north, east]: [number, number, number, number]): string {
-  const bbox = `${south},${west},${north},${east}`
-  return `
-    [out:json][timeout:25];
-    (
-      nwr["tourism"="resort"](${bbox});
-      nwr["leisure"="marina"](${bbox});
-      nwr["leisure"="slipway"](${bbox});
-      nwr["man_made"="slipway"](${bbox});
-    );
-    out center tags;
-  `
-}
-
-function accessPoiFromElement(element: any): AccessPoi | null {
+function accessPoiFromElement(element: AccessPoiElement): AccessPoi | null {
   const tags = element?.tags ?? {}
   const name = typeof tags.name === 'string' && tags.name.trim() ? tags.name.trim() : null
   const lat = typeof element.lat === 'number' ? element.lat : typeof element.center?.lat === 'number' ? element.center.lat : null
@@ -836,19 +863,21 @@ function accessPoiFromElement(element: any): AccessPoi | null {
 }
 
 function renderAccessPois() {
+  const accessState = providerStateLabel(providerRuntime['access-poi'].state)
+
   if (!accessToggle.checked) {
     clearAccessMarkers()
-    accessStatus.textContent = 'Access overlay disabled.'
+    accessStatus.textContent = `Access overlay disabled. Provider state: ${accessState}.`
     return
   }
 
   if (!accessPois.length) {
     if (accessMarkers.size > 0) {
-      accessStatus.textContent = 'No new access points found in the current view; keeping the last visible points.'
+      accessStatus.textContent = `No new access points found in the current view; keeping last visible points. Provider state: ${accessState}.`
       return
     }
 
-    accessStatus.textContent = 'No resorts, marinas, or ramps found in the current view.'
+    accessStatus.textContent = `No resorts, marinas, or ramps found in the current view. Provider state: ${accessState}.`
     return
   }
 
@@ -890,7 +919,7 @@ function renderAccessPois() {
     accessMarkers.set(poi.id, marker)
   }
 
-  accessStatus.textContent = `Showing ${accessPois.length} access points from OpenStreetMap.`
+  accessStatus.textContent = `Showing ${accessPois.length} access points from OpenStreetMap. Provider state: ${accessState}.`
 }
 
 function scheduleFetchAccessPois() {
@@ -906,6 +935,14 @@ function scheduleFetchAccessPois() {
 async function fetchAccessPois() {
   if (!accessToggle.checked) {
     clearAccessPois()
+    providerRuntime['access-poi'].state = 'idle'
+    renderAccessPois()
+    return
+  }
+
+  const blockedReason = circuitGuard('access-poi')
+  if (blockedReason) {
+    accessStatus.textContent = `Access service paused: ${blockedReason}`
     renderAccessPois()
     return
   }
@@ -927,51 +964,15 @@ async function fetchAccessPois() {
   }
 
   const token = ++accessRequestToken
+  markProviderLoading('access-poi')
   accessStatus.textContent = 'Loading access points...'
 
   try {
-    const queryBody = `data=${encodeURIComponent(accessQueryForBBox(getMapBBox()))}`
-    let response: Response | null = null
-    let lastErrorStatus: number | null = null
+    const elements = await runProviderWithPolicy('access-poi', (signal) =>
+      providerAdapters.accessPoi.getPoisForBbox(getMapBBox(), signal),
+    )
 
-    for (const endpoint of accessEndpoints) {
-      try {
-        response = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          },
-          body: queryBody,
-        })
-
-        if (response.ok) {
-          break
-        }
-
-        lastErrorStatus = response.status
-
-        if (response.status !== 429 && response.status !== 504 && response.status !== 502) {
-          continue
-        }
-      } catch {
-        lastErrorStatus = null
-        continue
-      }
-    }
-
-    if (!response || !response.ok) {
-      if (accessPois.length || accessMarkers.size) {
-        accessStatus.textContent = 'Access service busy; showing cached points from the last successful load.'
-        renderAccessPois()
-        return
-      }
-
-      throw new Error(`Access request failed with ${response?.status ?? lastErrorStatus ?? 'unknown status'}`)
-    }
-
-    const payload = await response.json()
-    const elements = Array.isArray(payload?.elements) ? payload.elements : []
-    const pois = (elements as any[])
+    const pois = (elements as AccessPoiElement[])
       .map((element): AccessPoi | null => accessPoiFromElement(element))
       .filter((item): item is AccessPoi => item !== null)
       .slice(0, 80)
@@ -984,18 +985,21 @@ async function fetchAccessPois() {
     accessCache.set(signature, pois)
     lastAccessSignature = signature
     lastAccessLoadedAt = now
+    markProviderSuccess('access-poi')
     renderAccessPois()
   } catch (error) {
     if (token !== accessRequestToken) {
       return
     }
     if (accessPois.length || accessMarkers.size) {
+      markProviderStale('access-poi', `Provider error: ${(error as Error).message}. Showing cached markers.`)
       accessStatus.textContent = `Access service busy; showing cached points from the last successful load.`
       renderAccessPois()
       return
     }
 
     accessPois = []
+    markProviderFailure('access-poi', (error as Error).message)
     accessStatus.textContent = `Unable to load access points: ${(error as Error).message}`
   }
 }
@@ -1008,14 +1012,12 @@ function setContourVisibility(enabled: boolean) {
 }
 
 async function loadContoursFromUrl(urlValue: string) {
+  markProviderLoading('contour-geojson')
   contourStatus.textContent = 'Loading contour GeoJSON...'
   try {
-    const response = await fetch(urlValue)
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-
-    const data = await response.json()
+    const data = await runProviderWithPolicy('contour-geojson', (signal) =>
+      providerAdapters.contour.loadGeoJson(urlValue, signal),
+    ) as GeoJsonFeatureCollection
     const source = map.getSource(CONTOUR_SOURCE_ID) as maplibregl.GeoJSONSource | undefined
     if (!source || !data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
       throw new Error('Not a valid GeoJSON FeatureCollection')
@@ -1036,31 +1038,13 @@ async function loadContoursFromUrl(urlValue: string) {
 }
 
 async function fetchDepthMetersAt(lat: number, lon: number, zoom: number): Promise<number | null> {
-  const delta = Math.max(0.002, 0.03 / Math.max(zoom, 3))
-  const url = new URL('https://wms.gebco.net/2025/mapserv')
-  url.searchParams.set('service', 'WMS')
-  url.searchParams.set('version', '1.1.1')
-  url.searchParams.set('request', 'GetFeatureInfo')
-  url.searchParams.set('layers', 'gebco_2025_2')
-  url.searchParams.set('query_layers', 'gebco_2025_2')
-  url.searchParams.set('srs', 'EPSG:4326')
-  url.searchParams.set('bbox', `${lon - delta},${lat - delta},${lon + delta},${lat + delta}`)
-  url.searchParams.set('width', '61')
-  url.searchParams.set('height', '61')
-  url.searchParams.set('x', '30')
-  url.searchParams.set('y', '30')
-  url.searchParams.set('info_format', 'text/plain')
-
-  const response = await fetch(url.toString())
-  if (!response.ok) {
+  try {
+    return await runProviderWithPolicy('depth-sample', (signal) =>
+      providerAdapters.depth.sampleDepthMeters(lat, lon, zoom, signal),
+    )
+  } catch {
     return null
   }
-  const text = await response.text()
-  const match = text.match(/value_list\s*=\s*'(-?\d+(?:\.\d+)?)'/)
-  if (!match) {
-    return null
-  }
-  return Number(match[1])
 }
 
 async function refreshDepthLabels() {
@@ -1419,6 +1403,145 @@ function mmToIn(mm: number): number {
   return mm / 25.4
 }
 
+function providerLabel(provider: ProviderKey): string {
+  if (provider === 'weather') return 'Weather API'
+  if (provider === 'water-ops') return 'USGS water ops'
+  if (provider === 'access-poi') return 'Access POI service'
+  if (provider === 'contour-geojson') return 'Contour source'
+  return 'Depth sample service'
+}
+
+function providerStateTone(state: ProviderRuntimeState): 'calm' | 'moderate' | 'strong' | 'unknown' {
+  if (state === 'fresh') return 'calm'
+  if (state === 'loading' || state === 'stale') return 'moderate'
+  if (state === 'unavailable' || state === 'circuit-open') return 'strong'
+  return 'unknown'
+}
+
+function providerStateLabel(state: ProviderRuntimeState): string {
+  if (state === 'fresh') return 'Fresh'
+  if (state === 'loading') return 'Loading'
+  if (state === 'stale') return 'Stale fallback'
+  if (state === 'unavailable') return 'Unavailable'
+  if (state === 'circuit-open') return 'Circuit open'
+  return 'Idle'
+}
+
+function providerEvent(provider: ProviderKey, event: string, detail?: string) {
+  console.info('[provider-event]', {
+    provider,
+    event,
+    detail: detail ?? null,
+    at: new Date().toISOString(),
+  })
+}
+
+function providerStateLine(provider: ProviderKey, customDetail?: string): string {
+  const runtime = providerRuntime[provider]
+  const label = providerStateLabel(runtime.state)
+  const detail = customDetail ?? runtime.lastError ?? (runtime.lastSuccessAt
+    ? `Last success ${new Date(runtime.lastSuccessAt).toLocaleTimeString()}`
+    : 'No successful response yet')
+
+  return `<div class="water-ops-meta"><span class="pill ${providerStateTone(runtime.state)}">${providerLabel(provider)}: ${label}</span><span class="muted">${detail}</span></div>`
+}
+
+function markProviderLoading(provider: ProviderKey) {
+  const runtime = providerRuntime[provider]
+  runtime.state = 'loading'
+  runtime.lastAttemptAt = Date.now()
+  providerEvent(provider, 'request-start')
+}
+
+function markProviderSuccess(provider: ProviderKey) {
+  const runtime = providerRuntime[provider]
+  runtime.state = 'fresh'
+  runtime.consecutiveFailures = 0
+  runtime.lastError = null
+  runtime.lastSuccessAt = Date.now()
+  runtime.circuitOpenUntil = null
+  providerEvent(provider, 'request-success')
+}
+
+function markProviderStale(provider: ProviderKey, reason: string) {
+  const runtime = providerRuntime[provider]
+  runtime.state = 'stale'
+  runtime.lastError = reason
+  providerEvent(provider, 'stale-fallback', reason)
+}
+
+function markProviderFailure(provider: ProviderKey, message: string) {
+  const runtime = providerRuntime[provider]
+  const policy = providerPolicies[provider]
+  runtime.consecutiveFailures += 1
+  runtime.lastError = message
+  runtime.state = 'unavailable'
+
+  if (runtime.consecutiveFailures >= policy.failureThreshold) {
+    runtime.state = 'circuit-open'
+    runtime.circuitOpenUntil = Date.now() + policy.circuitOpenMs
+    providerEvent(provider, 'circuit-open', message)
+    return
+  }
+
+  providerEvent(provider, 'request-failure', message)
+}
+
+function circuitGuard(provider: ProviderKey): string | null {
+  const runtime = providerRuntime[provider]
+  if (!runtime.circuitOpenUntil) {
+    return null
+  }
+
+  if (Date.now() >= runtime.circuitOpenUntil) {
+    runtime.circuitOpenUntil = null
+    runtime.state = 'idle'
+    providerEvent(provider, 'circuit-reset')
+    return null
+  }
+
+  const seconds = Math.max(1, Math.ceil((runtime.circuitOpenUntil - Date.now()) / 1000))
+  const message = `Temporarily paused after repeated failures. Retry in ~${seconds}s.`
+  runtime.lastError = message
+  runtime.state = 'circuit-open'
+  return message
+}
+
+async function runProviderWithPolicy<T>(provider: ProviderKey, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const blockedReason = circuitGuard(provider)
+  if (blockedReason) {
+    throw new Error(blockedReason)
+  }
+
+  const policy = providerPolicies[provider]
+  let lastError = 'Unknown provider error'
+  markProviderLoading(provider)
+
+  for (let attempt = 0; attempt <= policy.retries; attempt += 1) {
+    const controller = new AbortController()
+    const timeoutId = window.setTimeout(() => controller.abort(), policy.timeoutMs)
+
+    try {
+      const result = await operation(controller.signal)
+      markProviderSuccess(provider)
+      return result
+    } catch (error) {
+      lastError = (error as Error).name === 'AbortError'
+        ? `Timed out after ${policy.timeoutMs}ms`
+        : (error as Error).message
+
+      if (attempt < policy.retries) {
+        providerEvent(provider, 'retrying', `attempt ${attempt + 1} failed: ${lastError}`)
+      }
+    } finally {
+      window.clearTimeout(timeoutId)
+    }
+  }
+
+  markProviderFailure(provider, lastError)
+  throw new Error(lastError)
+}
+
 function classifyPullState(streamflowCfs: number | null): { label: string; tone: 'calm' | 'moderate' | 'strong' | 'unknown' } {
   if (streamflowCfs === null) {
     return { label: 'Unknown pull', tone: 'unknown' }
@@ -1435,13 +1558,14 @@ function classifyPullState(streamflowCfs: number | null): { label: string; tone:
   return { label: 'Calmer pull', tone: 'calm' }
 }
 
-function renderWaterOps(data: WaterOpsData) {
+function renderWaterOps(data: WaterOpsData, detail?: string) {
   const pull = classifyPullState(data.streamflowCfs)
   const observedLabel = data.observedAtIso
     ? new Date(data.observedAtIso).toLocaleString()
     : 'N/A'
 
   waterOpsElement.innerHTML = `
+    ${providerStateLine('water-ops', detail)}
     <div class="water-ops-grid">
       <div class="water-ops-row">
         <span class="water-ops-label">Water Level (Gage)</span>
@@ -1559,35 +1683,23 @@ function extractLatestAndFirst(values: Array<{ value: string; dateTime: string }
 async function fetchWaterOperations() {
   const usgsSiteId = getActiveUsgsSiteId()
   if (!usgsSiteId) {
-    waterOpsElement.innerHTML = '<p class="muted">Water operations are not configured yet for this lake.</p>'
+    waterOpsElement.innerHTML = `${providerStateLine('water-ops', 'Not configured for this lake yet.')}<p class="muted">Water operations are not configured yet for this lake.</p>`
     return
   }
 
-  waterOpsElement.innerHTML = '<p>Loading water operations...</p>'
-
-  const url = new URL('https://waterservices.usgs.gov/nwis/iv/')
-  url.searchParams.set('format', 'json')
-  url.searchParams.set('sites', usgsSiteId)
-  url.searchParams.set('parameterCd', '00060,00065')
-  url.searchParams.set('period', 'P2D')
+  markProviderLoading('water-ops')
+  waterOpsElement.innerHTML = `${providerStateLine('water-ops', 'Fetching latest USGS readings...')}<p>Loading water operations...</p>`
 
   try {
-    const response = await fetch(url)
-    if (!response.ok) {
-      throw new Error(`Water request failed with ${response.status}`)
-    }
+    const series = await runProviderWithPolicy('water-ops', (signal) =>
+      providerAdapters.waterOps.getSeries(usgsSiteId, signal),
+    )
 
-    const payload = await response.json()
-    const series = payload?.value?.timeSeries
-    if (!Array.isArray(series)) {
-      throw new Error('Unexpected USGS payload')
-    }
+    const flowSeries = series.find((entry: WaterOpsSeries) => entry.code === '00060')
+    const gageSeries = series.find((entry: WaterOpsSeries) => entry.code === '00065')
 
-    const flowSeries = series.find((entry: any) => entry?.variable?.variableCode?.[0]?.value === '00060')
-    const gageSeries = series.find((entry: any) => entry?.variable?.variableCode?.[0]?.value === '00065')
-
-    const flowValues = extractLatestAndFirst(flowSeries?.values?.[0]?.value ?? [])
-    const gageValues = extractLatestAndFirst(gageSeries?.values?.[0]?.value ?? [])
+    const flowValues = extractLatestAndFirst(flowSeries?.values ?? [])
+    const gageValues = extractLatestAndFirst(gageSeries?.values ?? [])
 
     const waterOps: WaterOpsData = {
       gageHeightFt: gageValues?.latest ?? null,
@@ -1597,9 +1709,18 @@ async function fetchWaterOperations() {
       observedAtIso: gageValues?.observedAtIso ?? flowValues?.observedAtIso ?? null,
     }
 
+    waterOpsCache = { data: waterOps, cachedAt: Date.now() }
     renderWaterOps(waterOps)
   } catch (error) {
-    waterOpsElement.innerHTML = `<p class="error">Unable to load water operations: ${(error as Error).message}</p>`
+    const message = (error as Error).message
+    const staleTtlMs = providerPolicies['water-ops'].staleTtlMs
+    if (waterOpsCache && Date.now() - waterOpsCache.cachedAt <= staleTtlMs) {
+      markProviderStale('water-ops', `${message}. Showing cached water data.`)
+      renderWaterOps(waterOpsCache.data, `Using cached data after provider error: ${message}`)
+      return
+    }
+
+    waterOpsElement.innerHTML = `${providerStateLine('water-ops')}<p class="error">Unable to load water operations: ${message}</p>`
   }
 }
 
@@ -1609,34 +1730,22 @@ async function refreshIntelData() {
 
 async function fetchWeatherForCenter() {
   const center = map.getCenter()
-  weatherElement.innerHTML = '<p>Loading weather...</p>'
-
-  const url = new URL('https://api.open-meteo.com/v1/forecast')
-  url.searchParams.set('latitude', center.lat.toString())
-  url.searchParams.set('longitude', center.lng.toString())
-  url.searchParams.set('current', 'temperature_2m,wind_speed_10m,precipitation,weather_code')
+  markProviderLoading('weather')
+  weatherElement.innerHTML = `${providerStateLine('weather', 'Fetching latest weather...')}<p>Loading weather...</p>`
 
   try {
-    const response = await fetch(url)
-    if (!response.ok) {
-      throw new Error(`Weather request failed with ${response.status}`)
-    }
+    const weather = await runProviderWithPolicy('weather', (signal) =>
+      providerAdapters.weather.getCurrentWeather(center.lat, center.lng, signal),
+    )
 
-    const data = await response.json()
-    const current = data.current ?? {}
-
-    const weather: WeatherData = {
-      tempC: typeof current.temperature_2m === 'number' ? current.temperature_2m : null,
-      windKmh: typeof current.wind_speed_10m === 'number' ? current.wind_speed_10m : null,
-      precipitationMm: typeof current.precipitation === 'number' ? current.precipitation : null,
-      weatherCode: typeof current.weather_code === 'number' ? current.weather_code : null,
-    }
+    weatherCache = { data: weather, cachedAt: Date.now() }
 
     const tempF = weather.tempC !== null ? cToF(weather.tempC) : null
     const windMph = weather.windKmh !== null ? kmhToMph(weather.windKmh) : null
     const precipIn = weather.precipitationMm !== null ? mmToIn(weather.precipitationMm) : null
 
     weatherElement.innerHTML = `
+      ${providerStateLine('weather')}
       <div class="weather-grid">
         <div class="weather-row">
           <span class="weather-label">Air Temp</span>
@@ -1657,7 +1766,40 @@ async function fetchWeatherForCenter() {
       </div>
     `
   } catch (error) {
-    weatherElement.innerHTML = `<p class="error">Unable to load weather: ${(error as Error).message}</p>`
+    const message = (error as Error).message
+    const staleTtlMs = providerPolicies.weather.staleTtlMs
+    if (weatherCache && Date.now() - weatherCache.cachedAt <= staleTtlMs) {
+      markProviderStale('weather', `${message}. Showing cached weather data.`)
+      const weather = weatherCache.data
+      const tempF = weather.tempC !== null ? cToF(weather.tempC) : null
+      const windMph = weather.windKmh !== null ? kmhToMph(weather.windKmh) : null
+      const precipIn = weather.precipitationMm !== null ? mmToIn(weather.precipitationMm) : null
+
+      weatherElement.innerHTML = `
+        ${providerStateLine('weather', `Using cached data after provider error: ${message}`)}
+        <div class="weather-grid">
+          <div class="weather-row">
+            <span class="weather-label">Air Temp</span>
+            <span class="weather-value">${tempF !== null ? `${tempF.toFixed(1)} F` : 'N/A'}</span>
+          </div>
+          <div class="weather-row">
+            <span class="weather-label">Wind Speed</span>
+            <span class="weather-value">${windMph !== null ? `${windMph.toFixed(1)} mph` : 'N/A'}</span>
+          </div>
+          <div class="weather-row">
+            <span class="weather-label">Precipitation</span>
+            <span class="weather-value">${precipIn !== null ? `${precipIn.toFixed(2)} in` : 'N/A'}</span>
+          </div>
+          <div class="weather-row">
+            <span class="weather-label">Code</span>
+            <span class="weather-value">${weather.weatherCode ?? 'N/A'}</span>
+          </div>
+        </div>
+      `
+      return
+    }
+
+    weatherElement.innerHTML = `${providerStateLine('weather')}<p class="error">Unable to load weather: ${message}</p>`
   }
 }
 
