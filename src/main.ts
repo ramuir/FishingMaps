@@ -2,6 +2,7 @@ import './style.css'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { lakeProfiles, type LakeDetailTopic, type LakeProfile } from './data/lakeProfiles'
+import { hotspotResearchQueueByLakeId, hotspotResearchSourceBacklog } from './data/hotspotResearchQueue'
 import { lakeOfTheOzarksMajorArmsOverlay } from './data/lakeOfTheOzarksMajorArmsOverlay'
 import { createProviderAdapters, type AccessPoiElement, type WaterOpsSeries } from './providers/providerAdapters'
 
@@ -560,16 +561,55 @@ async function renderTopicFocusOverlay(topic: LakeDetailTopic) {
     return
   }
 
+  if (focus === 'hotspot') {
+    const candidates = hotspotResearchQueueByLakeId[activeLake.id] ?? []
+    const backlogSources = hotspotResearchSourceBacklog[activeLake.id] ?? []
+
+    if (!candidates.length) {
+      accessStatus.textContent = `Known good fishing spots are in research mode. ${backlogSources.length} source feeds are tracked for this lake and await vetted coordinates.`
+      return
+    }
+
+    accessStatus.textContent = `Known good fishing spots are in research mode with ${candidates.length} source-attributed candidates queued for verification before map activation.`
+    return
+  }
+
+  if (focus === 'resort') {
+    const resortPoints = activeLake.accessPoints
+      .filter((point) => point.type === 'resort' || point.type === 'marina')
+
+    if (!resortPoints.length) {
+      accessStatus.textContent = 'No curated resort coordinates are loaded for this lake yet. Add verified resort or marina references to activate this topic.'
+      return
+    }
+
+    const bounds = new maplibregl.LngLatBounds()
+    for (const point of resortPoints) {
+      const resortType: AccessPoiType = point.type === 'marina' ? 'marina' : 'resort'
+      createTopicMarker(point.lon, point.lat, formatAccessType(resortType), `focus-${resortType}`, point.name)
+      bounds.extend([point.lon, point.lat])
+    }
+
+    if (resortPoints.length === 1) {
+      map.flyTo({ center: [resortPoints[0].lon, resortPoints[0].lat], zoom: Math.max(activeLake.defaultZoom + 1.5, 11), essential: true })
+    } else {
+      map.fitBounds(bounds, { padding: 80, maxZoom: 12, essential: true })
+    }
+
+    accessStatus.textContent = `Lake Details is showing ${resortPoints.length} curated resort references from the lake profile.`
+    return
+  }
+
   if (focus !== 'access') {
     accessStatus.textContent = 'No verified map dataset is connected for this topic yet.'
     return
   }
 
   const profileAccessPoints = activeLake.accessPoints
-    .filter((point) => point.type === 'ramp' || point.type === 'marina' || point.type === 'resort')
+    .filter((point) => point.type === 'ramp')
 
   if (!profileAccessPoints.length) {
-    accessStatus.textContent = 'No curated access coordinates are loaded for this lake yet.'
+    accessStatus.textContent = 'No curated boat-ramp coordinates are loaded for this lake yet.'
     return
   }
 
@@ -588,7 +628,7 @@ async function renderTopicFocusOverlay(topic: LakeDetailTopic) {
     map.fitBounds(bounds, { padding: 80, maxZoom: 12, essential: true })
   }
 
-  accessStatus.textContent = `Lake Details is showing ${profileAccessPoints.length} curated access references from the lake profile (${summarizeAccessByType(profileAccessPoints)}). These are durable coordinates, not live operability checks.`
+  accessStatus.textContent = `Lake Details is showing ${profileAccessPoints.length} curated boat-ramp references from the lake profile.`
 }
 
 lakeProfileElement.addEventListener('click', (event) => {
@@ -1164,15 +1204,6 @@ function formatAccessType(type: AccessPoiType): string {
     return 'Boat ramp'
   }
   return 'Resort'
-}
-
-function summarizeAccessByType(points: Array<{ type: string }>): string {
-  const counts = {
-    ramp: points.filter((point) => point.type === 'ramp').length,
-    marina: points.filter((point) => point.type === 'marina').length,
-    resort: points.filter((point) => point.type === 'resort').length,
-  }
-  return `${counts.ramp} ramps, ${counts.marina} marinas, ${counts.resort} resorts`
 }
 
 function accessColor(type: AccessPoiType): string {
@@ -1990,11 +2021,35 @@ function renderWaterOps(data: WaterOpsData, detail?: string) {
 
 function getTopicMapDataStatus(topic: LakeDetailTopic): { available: boolean; label: string; detail: string } {
   if (topic.mapFocus === 'access') {
-    const profileAccessCount = activeLake.accessPoints.filter((point) => point.type === 'ramp' || point.type === 'marina' || point.type === 'resort').length
+    const profileAccessCount = activeLake.accessPoints.filter((point) => point.type === 'ramp').length
     return {
       available: true,
       label: activeTopicFocus === 'access' ? 'Map on' : 'Map available',
-      detail: `${profileAccessCount} curated reference points in this lake profile. Separate from the live access layer in Map Controls.`,
+      detail: `${profileAccessCount} curated boat-ramp reference points in this lake profile.`,
+    }
+  }
+
+  if (topic.mapFocus === 'resort') {
+    const resortCount = activeLake.accessPoints.filter((point) => point.type === 'resort' || point.type === 'marina').length
+    return {
+      available: true,
+      label: activeTopicFocus === 'resort' ? 'Map on' : 'Map available',
+      detail: resortCount > 0
+        ? `${resortCount} curated resort or marina references in this lake profile.`
+        : 'No curated resort or marina references yet. Research and add verified coordinates.',
+    }
+  }
+
+  if (topic.mapFocus === 'hotspot') {
+    const candidates = hotspotResearchQueueByLakeId[activeLake.id] ?? []
+    const backlogSources = hotspotResearchSourceBacklog[activeLake.id] ?? []
+
+    return {
+      available: true,
+      label: activeTopicFocus === 'hotspot' ? 'Research active' : candidates.length > 0 ? 'Candidates queued' : 'Research needed',
+      detail: candidates.length > 0
+        ? `${candidates.length} source-attributed hotspot candidates are queued for verification.`
+        : `${backlogSources.length} source feeds are tracked, but no verified hotspot coordinates are queued yet.`,
     }
   }
 
@@ -2041,7 +2096,6 @@ function getTopicMapDataStatus(topic: LakeDetailTopic): { available: boolean; la
 }
 
 function renderLakeProfile() {
-  const waterSupport = getActiveUsgsSiteId() ? 'Live water operations available' : 'Weather-only lake profile'
   lakeProfileElement.innerHTML = `
     <div class="lake-profile-grid">
       <div class="lake-profile-section">
@@ -2053,17 +2107,6 @@ function renderLakeProfile() {
         <span class="lake-profile-label">Primary species</span>
         <strong>${activeLake.primarySpecies.join(', ')}</strong>
       </div>
-      <div class="lake-profile-section">
-        <span class="lake-profile-label">Live data</span>
-        <strong>${waterSupport}</strong>
-      </div>
-    </div>
-
-    <div class="lake-profile-block">
-      <span class="lake-profile-label">Historical fishing tips</span>
-      <ul class="lake-profile-list">
-        ${(activeLake.historicalFishingTips ?? []).map((tip) => `<li>${tip}</li>`).join('') || '<li>No historical fishing tips recorded yet.</li>'}
-      </ul>
     </div>
 
     <div class="lake-profile-block">
@@ -2071,9 +2114,10 @@ function renderLakeProfile() {
       <ul class="lake-profile-list lake-profile-topic-list">
         ${(activeLake.detailTopics ?? []).map((topic) => {
           const mapStatus = getTopicMapDataStatus(topic)
-          const isActive = mapStatus.available && activeTopicFocus === topic.mapFocus
+          const isActive = activeTopicFocus === topic.mapFocus
+          const canToggle = Boolean(topic.mapFocus)
           return `<li class="lake-detail-topic${isActive ? ' is-map-active' : ''}${mapStatus.available ? '' : ' is-map-unavailable'}">
-          <button type="button" class="lake-detail-topic-button" data-lake-topic-focus="${topic.mapFocus ?? ''}" ${mapStatus.available ? '' : 'disabled'} aria-pressed="${isActive}" aria-label="${isActive ? 'Remove' : 'Show'} ${topic.label} on map">
+          <button type="button" class="lake-detail-topic-button" data-lake-topic-focus="${topic.mapFocus ?? ''}" ${canToggle ? '' : 'disabled'} aria-pressed="${isActive}" aria-label="${isActive ? 'Remove' : 'Show'} ${topic.label} on map">
             <div class="lake-detail-topic-head">
               <strong>${topic.label}</strong>
               <span class="spot-type-badge lake-detail-focus">${mapStatus.label}</span>
@@ -2087,17 +2131,16 @@ function renderLakeProfile() {
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Key zones</span>
+      <span class="lake-profile-label">Historical fishing tips</span>
       <ul class="lake-profile-list">
-        ${activeLake.zones.map((zone) => `<li><strong>${zone.name}:</strong> ${zone.description}</li>`).join('')}
+        ${(activeLake.historicalFishingTips ?? []).map((tip) => `<li>${tip}</li>`).join('') || '<li>No historical fishing tips recorded yet.</li>'}
       </ul>
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Curated access and orientation references</span>
-      <p class="hint">Lake Details references are curated profile data. Live mapped POIs are controlled separately in Map Controls and can show a larger or different set by current map view.</p>
+      <span class="lake-profile-label">Key zones</span>
       <ul class="lake-profile-list">
-        ${activeLake.accessPoints.map((point) => `<li><strong>${point.name}</strong> <span class="lake-profile-muted">(${point.type})</span><br />${point.note}</li>`).join('')}
+        ${activeLake.zones.map((zone) => `<li><strong>${zone.name}:</strong> ${zone.description}</li>`).join('')}
       </ul>
     </div>
 
