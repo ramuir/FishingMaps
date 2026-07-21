@@ -1,7 +1,8 @@
 import './style.css'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { lakeProfiles, type LakeProfile } from './data/lakeProfiles'
+import { lakeProfiles, type LakeDetailTopic, type LakeProfile } from './data/lakeProfiles'
+import { lakeOfTheOzarksMajorArmsOverlay } from './data/lakeOfTheOzarksMajorArmsOverlay'
 import { createProviderAdapters, type AccessPoiElement, type WaterOpsSeries } from './providers/providerAdapters'
 
 type FishingSpot = {
@@ -74,6 +75,8 @@ type GeoJsonFeatureCollection = {
   features: Array<{ geometry?: { type?: string } }>
 }
 
+type ExperienceTrack = 'stable' | 'beta'
+
 const STORAGE_KEY = 'fishing-map-mvp-spots'
 const DEPTH_SOURCE_ID = 'gebco-depth-source'
 const DEPTH_LAYER_ID = 'gebco-depth-layer'
@@ -91,6 +94,11 @@ const BASEMAP_LABELS_SOURCE_ID = 'basemap-labels-source'
 const BASEMAP_LABELS_LAYER_ID = 'basemap-labels-layer'
 const CONTOUR_SOURCE_ID = 'inland-contour-source'
 const CONTOUR_LAYER_ID = 'inland-contour-layer'
+const ARM_REFERENCE_SOURCE_ID = 'arm-reference-source'
+const ARM_REFERENCE_FILL_LAYER_ID = 'arm-reference-fill-layer'
+const ARM_REFERENCE_LINE_LAYER_ID = 'arm-reference-line-layer'
+const ARM_REFERENCE_HALO_LAYER_ID = 'arm-reference-halo-layer'
+const ARM_REFERENCE_CORE_LAYER_ID = 'arm-reference-core-layer'
 type BaseMapMode = 'streets' | 'topo' | 'satellite' | 'satellite-history'
 const defaultCarouselPaneOrder = ['weather', 'water-ops', 'lake-profile', 'saved-spots'] as const
 type CarouselPaneId = (typeof defaultCarouselPaneOrder)[number]
@@ -120,7 +128,7 @@ app.innerHTML = `
       </div>
       <div class="top-nav-meta">
         <div id="lake-switcher" class="lake-switcher" role="group" aria-label="Select lake"></div>
-        <span class="meta-pill meta-pill-live">Live map session</span>
+        <button id="experience-track-toggle" type="button" class="meta-pill experience-track-toggle" aria-pressed="false" aria-label="Switch to beta track">Track: Stable</button>
       </div>
     </header>
 
@@ -168,8 +176,7 @@ app.innerHTML = `
 
           <aside id="overlay-controls" class="map-overlay-controls collapsed" aria-label="Map controls">
             <div class="control-head">
-              <h2>Map Layers</h2>
-              <p class="hint">Toggle map and data overlays.</p>
+              <h2>Map Controls</h2>
             </div>
 
             <h3 class="control-section-title">Base</h3>
@@ -179,60 +186,59 @@ app.innerHTML = `
                 <option value="streets">Street (OSM)</option>
                 <option value="topo">Topographic</option>
                 <option value="satellite" selected>Satellite + boundaries</option>
-                <option value="satellite-history">Satellite history (NASA GIBS)</option>
               </select>
             </label>
-            <p id="basemap-status" class="hint">Satellite imagery active with boundaries/labels.</p>
-
-            <label class="stack-control" for="imagery-date">
-              Imagery date (history mode)
-              <input id="imagery-date" type="date" />
-            </label>
-            <p id="imagery-status" class="hint">Set a date and switch to Satellite history for timestamped imagery.</p>
-
-            <div class="divider"></div>
-
-            <h3 class="control-section-title">Depth</h3>
-            <label class="row-control" for="depth-toggle">
-              <input id="depth-toggle" type="checkbox" />
-              Enable depth overlay
-            </label>
-            <label class="stack-control" for="depth-opacity">
-              Depth opacity
-              <input id="depth-opacity" type="range" min="0" max="1" step="0.05" value="0.55" />
-            </label>
-            <label class="row-control" for="depth-labels-toggle">
-              <input id="depth-labels-toggle" type="checkbox" />
-              Show sampled depth labels (ft)
-            </label>
-            <p id="depth-status" class="hint">Depth overlay is off by default. Source: GEBCO 2025 WMS.</p>
-
-            <div class="divider"></div>
-
-            <h3 class="control-section-title">Contours</h3>
-            <label class="row-control" for="contour-toggle">
-              <input id="contour-toggle" type="checkbox" />
-              Enable inland contour overlay
-            </label>
-            <p id="contour-status" class="hint">Load authoritative inland contour GeoJSON (LineString/MultiLineString).</p>
-
-            <details class="advanced-controls">
-              <summary>Advanced Data Source</summary>
-              <label class="stack-control" for="contour-url">
-                Contour GeoJSON URL
-                <input id="contour-url" type="url" placeholder="https://.../lake-contours.geojson" />
-              </label>
-              <button id="load-contours" type="button" class="secondary">Load contours</button>
-            </details>
+            <p id="basemap-status" class="control-status" aria-live="polite"></p>
 
             <div class="divider"></div>
 
             <h3 class="control-section-title">Access</h3>
             <label class="row-control" for="access-toggle">
               <input id="access-toggle" type="checkbox" />
-              Show marinas, ramps, and resorts
+              Show live mapped access POIs (current view)
             </label>
-            <p id="access-status" class="hint">Uses OpenStreetMap POIs for nearby access points and stays.</p>
+            <p id="access-status" class="control-status" aria-live="polite"></p>
+
+            <div id="prototype-controls" class="prototype-block" data-alpha-only hidden>
+              <div class="divider"></div>
+              <label id="imagery-date-control" class="stack-control" for="imagery-date" hidden>
+                History snapshot date (beta)
+                <input id="imagery-date" type="date" />
+              </label>
+              <p id="imagery-status" class="hint">Satellite-history date control appears only on Beta track.</p>
+
+              <h3 class="control-section-title">Depth</h3>
+              <label class="row-control" for="depth-toggle">
+                <input id="depth-toggle" type="checkbox" />
+                Enable depth overlay
+              </label>
+              <label class="stack-control" for="depth-opacity">
+                Depth opacity
+                <input id="depth-opacity" type="range" min="0" max="1" step="0.05" value="0.55" />
+              </label>
+              <label class="row-control" for="depth-labels-toggle">
+                <input id="depth-labels-toggle" type="checkbox" disabled />
+                Show sampled depth labels (beta)
+              </label>
+              <p id="depth-status" class="hint">Depth overlay is off by default so lake-detail references remain the primary focus.</p>
+
+              <div class="divider"></div>
+              <h3 class="control-section-title">Contours</h3>
+              <label class="row-control" for="contour-toggle">
+                <input id="contour-toggle" type="checkbox" disabled />
+                Enable inland contour overlay (dataset required)
+              </label>
+              <p id="contour-status" class="hint">No authoritative inland contour dataset is connected yet. Load a verified GeoJSON source before enabling this overlay.</p>
+
+              <details class="advanced-controls">
+                <summary>Advanced Data Source</summary>
+                <label class="stack-control" for="contour-url">
+                  Contour GeoJSON URL
+                  <input id="contour-url" type="url" placeholder="https://.../lake-contours.geojson" />
+                </label>
+                <button id="load-contours" type="button" class="secondary">Load contours</button>
+              </details>
+            </div>
           </aside>
         </div>
       </section>
@@ -329,6 +335,7 @@ const overlayControlsEl = document.querySelector<HTMLElement>('#overlay-controls
 const basemapSelectEl = document.querySelector<HTMLSelectElement>('#basemap-select')
 const basemapStatusEl = document.querySelector<HTMLParagraphElement>('#basemap-status')
 const imageryDateEl = document.querySelector<HTMLInputElement>('#imagery-date')
+const imageryDateControlEl = document.querySelector<HTMLElement>('#imagery-date-control')
 const imageryStatusEl = document.querySelector<HTMLParagraphElement>('#imagery-status')
 const depthToggleEl = document.querySelector<HTMLInputElement>('#depth-toggle')
 const depthOpacityEl = document.querySelector<HTMLInputElement>('#depth-opacity')
@@ -341,11 +348,13 @@ const contourStatusEl = document.querySelector<HTMLParagraphElement>('#contour-s
 const accessToggleEl = document.querySelector<HTMLInputElement>('#access-toggle')
 const accessStatusEl = document.querySelector<HTMLParagraphElement>('#access-status')
 const lakeSwitcherEl = document.querySelector<HTMLDivElement>('#lake-switcher')
-if (!centerReadout || !weatherEl || !waterOpsEl || !lakeProfileEl || !mapSpotEditorEl || !mapSpotEditorTitleEl || !mapSpotEditorMetaEl || !mapSpotNameEl || !mapSpotDescriptionEl || !saveMapSpotBtnEl || !cancelMapSpotBtnEl || !savedSpotSelectEl || !goToSavedSpotBtnEl || !spotEditorEl || !spotEditorTitleEl || !spotEditorMetaEl || !spotNameEl || !spotDescriptionEl || !saveSpotBtnEl || !cancelSpotBtnEl || !refreshWeatherBtn || !spotListEl || !toggleControlsBtnEl || !overlayControlsEl || !basemapSelectEl || !basemapStatusEl || !imageryDateEl || !imageryStatusEl || !depthToggleEl || !depthOpacityEl || !depthLabelsToggleEl || !depthStatusEl || !contourToggleEl || !contourUrlEl || !loadContoursBtnEl || !contourStatusEl || !accessToggleEl || !accessStatusEl) {
+const experienceTrackToggleEl = document.querySelector<HTMLButtonElement>('#experience-track-toggle')
+const prototypeControlsEl = document.querySelector<HTMLElement>('#prototype-controls')
+if (!centerReadout || !weatherEl || !waterOpsEl || !lakeProfileEl || !mapSpotEditorEl || !mapSpotEditorTitleEl || !mapSpotEditorMetaEl || !mapSpotNameEl || !mapSpotDescriptionEl || !saveMapSpotBtnEl || !cancelMapSpotBtnEl || !savedSpotSelectEl || !goToSavedSpotBtnEl || !spotEditorEl || !spotEditorTitleEl || !spotEditorMetaEl || !spotNameEl || !spotDescriptionEl || !saveSpotBtnEl || !cancelSpotBtnEl || !refreshWeatherBtn || !spotListEl || !toggleControlsBtnEl || !overlayControlsEl || !basemapSelectEl || !basemapStatusEl || !imageryDateEl || !imageryDateControlEl || !imageryStatusEl || !depthToggleEl || !depthOpacityEl || !depthLabelsToggleEl || !depthStatusEl || !contourToggleEl || !contourUrlEl || !loadContoursBtnEl || !contourStatusEl || !accessToggleEl || !accessStatusEl) {
   throw new Error('Required UI elements are missing')
 }
-if (!lakeSwitcherEl) {
-  throw new Error('Lake switcher is missing')
+if (!lakeSwitcherEl || !experienceTrackToggleEl || !prototypeControlsEl) {
+  throw new Error('Top navigation or prototype controls are missing')
 }
 
 const centerReadoutElement = centerReadout
@@ -375,6 +384,7 @@ const overlayControls = overlayControlsEl
 const basemapSelect = basemapSelectEl
 const basemapStatus = basemapStatusEl
 const imageryDate = imageryDateEl
+const imageryDateControl = imageryDateControlEl
 const imageryStatus = imageryStatusEl
 const depthToggle = depthToggleEl
 const depthOpacity = depthOpacityEl
@@ -387,7 +397,215 @@ const contourStatus = contourStatusEl
 const accessToggle = accessToggleEl
 const accessStatus = accessStatusEl
 const lakeSwitcher = lakeSwitcherEl
+const experienceTrackToggle = experienceTrackToggleEl
+const prototypeControls = prototypeControlsEl
 const carouselTitle = document.querySelector<HTMLHeadingElement>('#carousel-title')
+
+type LakeDetailMapFocus = NonNullable<LakeDetailTopic['mapFocus']>
+
+type TopicFocusMarker = maplibregl.Marker
+
+let topicFocusMarkers: TopicFocusMarker[] = []
+let activeTopicFocus: LakeDetailMapFocus | null = null
+let topicFocusRequestToken = 0
+let currentExperienceTrack: ExperienceTrack = 'stable'
+
+function setAlphaOnlyVisibility(enabled: boolean) {
+  prototypeControls.hidden = !enabled
+  const alphaOnlyBlocks = Array.from(document.querySelectorAll<HTMLElement>('[data-alpha-only]'))
+  for (const block of alphaOnlyBlocks) {
+    block.hidden = !enabled
+  }
+}
+
+function setBasemapOptionsForTrack(track: ExperienceTrack) {
+  const options = track === 'beta'
+    ? [
+      { value: 'streets', label: 'Street (OSM)' },
+      { value: 'topo', label: 'Topographic' },
+      { value: 'satellite', label: 'Satellite + boundaries' },
+      { value: 'satellite-history', label: 'Satellite history (beta)' },
+    ]
+    : [
+      { value: 'streets', label: 'Street (OSM)' },
+      { value: 'topo', label: 'Topographic' },
+      { value: 'satellite', label: 'Satellite + boundaries' },
+    ]
+
+  basemapSelect.innerHTML = options
+    .map((option) => `<option value="${option.value}">${option.label}</option>`)
+    .join('')
+}
+
+function updateExperienceTrackToggle(track: ExperienceTrack) {
+  const isBeta = track === 'beta'
+  experienceTrackToggle.textContent = isBeta ? 'Track: Beta' : 'Track: Stable'
+  experienceTrackToggle.setAttribute('aria-pressed', isBeta ? 'true' : 'false')
+  experienceTrackToggle.setAttribute('aria-label', isBeta ? 'Switch to stable track' : 'Switch to beta track')
+  experienceTrackToggle.classList.toggle('is-beta', isBeta)
+}
+
+function applyExperienceTrack(track: ExperienceTrack) {
+  currentExperienceTrack = track
+  updateExperienceTrackToggle(track)
+  setAlphaOnlyVisibility(track === 'beta')
+  setBasemapOptionsForTrack(track)
+
+  if (track === 'stable') {
+    depthLabelsToggle.checked = false
+    setDepthLabelsVisibility(false)
+    contourToggle.checked = false
+    setContourVisibility(false)
+    setBaseMap('satellite')
+    basemapSelect.value = 'satellite'
+    return
+  }
+
+  basemapSelect.value = 'satellite'
+  setBaseMap('satellite')
+}
+
+function clearTopicFocusMarkers() {
+  for (const marker of topicFocusMarkers) {
+    marker.remove()
+  }
+  topicFocusMarkers = []
+}
+
+function clearTopicFocusOverlay() {
+  topicFocusRequestToken += 1
+  clearTopicFocusMarkers()
+  setArmReferenceOverlayVisibility(false)
+  activeTopicFocus = null
+}
+
+function createTopicMarker(lng: number, lat: number, label: string, toneClass: string, accessibleLabel = label) {
+  const markerElement = document.createElement('button')
+  markerElement.type = 'button'
+  markerElement.className = `lake-topic-focus-marker ${toneClass}`
+  markerElement.setAttribute('aria-label', accessibleLabel)
+  markerElement.title = accessibleLabel
+  markerElement.textContent = label
+  const marker = new maplibregl.Marker({ element: markerElement, anchor: 'bottom' })
+    .setLngLat([lng, lat])
+    .addTo(map)
+  markerElement.addEventListener('click', (event) => {
+    event.stopPropagation()
+  })
+  topicFocusMarkers.push(marker)
+}
+
+async function renderTopicFocusOverlay(topic: LakeDetailTopic) {
+  const focus = topic.mapFocus
+  if (!focus) {
+    return
+  }
+
+  if (activeTopicFocus === focus) {
+    clearTopicFocusOverlay()
+    renderLakeProfile()
+    return
+  }
+
+  clearTopicFocusOverlay()
+  activeTopicFocus = focus
+  renderLakeProfile()
+
+  if (focus === 'mile-marker') {
+    const mileMarkers = activeLake.mileMarkers ?? []
+    if (!mileMarkers.length) {
+      accessStatus.textContent = 'No curated mile-marker coordinates are loaded for this lake yet.'
+      return
+    }
+
+    const bounds = new maplibregl.LngLatBounds()
+    for (const marker of mileMarkers) {
+      createTopicMarker(marker.lon, marker.lat, marker.marker, 'focus-mile', `${marker.marker}: ${marker.note}`)
+      bounds.extend([marker.lon, marker.lat])
+    }
+
+    if (mileMarkers.length === 1) {
+      map.flyTo({ center: [mileMarkers[0].lon, mileMarkers[0].lat], zoom: Math.max(activeLake.defaultZoom + 1.5, 11), essential: true })
+    } else {
+      map.fitBounds(bounds, { padding: 80, maxZoom: 11.5, essential: true })
+    }
+
+    accessStatus.textContent = `Lake Details is showing ${mileMarkers.length} curated mile-marker references from the lake profile.`
+    return
+  }
+
+  if (focus === 'arm') {
+    const armReferences = activeLake.majorArms ?? []
+    if (!armReferences.length) {
+      accessStatus.textContent = 'No curated major-arm reference coordinates are loaded for this lake yet.'
+      return
+    }
+
+    setArmReferenceOverlayData()
+    setArmReferenceOverlayVisibility(true)
+
+    const bounds = new maplibregl.LngLatBounds()
+    for (const arm of armReferences) {
+      createTopicMarker(arm.lon, arm.lat, arm.name, 'focus-arm', `${arm.name}: ${arm.note}`)
+      bounds.extend([arm.lon, arm.lat])
+    }
+
+    if (armReferences.length === 1) {
+      map.flyTo({ center: [armReferences[0].lon, armReferences[0].lat], zoom: Math.max(activeLake.defaultZoom + 1.5, 11), essential: true })
+    } else {
+      map.fitBounds(bounds, { padding: 80, maxZoom: 11.5, essential: true })
+    }
+
+    accessStatus.textContent = `Lake Details is showing ${armReferences.length} curated major-arm reference points from the lake profile.`
+    return
+  }
+
+  if (focus !== 'access') {
+    accessStatus.textContent = 'No verified map dataset is connected for this topic yet.'
+    return
+  }
+
+  const profileAccessPoints = activeLake.accessPoints
+    .filter((point) => point.type === 'ramp' || point.type === 'marina' || point.type === 'resort')
+
+  if (!profileAccessPoints.length) {
+    accessStatus.textContent = 'No curated access coordinates are loaded for this lake yet.'
+    return
+  }
+
+  const bounds = new maplibregl.LngLatBounds()
+  for (const point of profileAccessPoints) {
+    const accessType: AccessPoiType = point.type === 'marina' || point.type === 'ramp' || point.type === 'resort'
+      ? point.type
+      : 'ramp'
+    createTopicMarker(point.lon, point.lat, formatAccessType(accessType), `focus-${accessType}`, point.name)
+    bounds.extend([point.lon, point.lat])
+  }
+
+  if (profileAccessPoints.length === 1) {
+    map.flyTo({ center: [profileAccessPoints[0].lon, profileAccessPoints[0].lat], zoom: Math.max(activeLake.defaultZoom + 1.5, 11), essential: true })
+  } else {
+    map.fitBounds(bounds, { padding: 80, maxZoom: 12, essential: true })
+  }
+
+  accessStatus.textContent = `Lake Details is showing ${profileAccessPoints.length} curated access references from the lake profile (${summarizeAccessByType(profileAccessPoints)}). These are durable coordinates, not live operability checks.`
+}
+
+lakeProfileElement.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement | null
+  const topicButton = target?.closest<HTMLButtonElement>('[data-lake-topic-focus]')
+  if (!topicButton) {
+    return
+  }
+
+  const focus = topicButton.dataset.lakeTopicFocus as LakeDetailMapFocus | undefined
+  const topic = activeLake.detailTopics.find((detailTopic) => detailTopic.mapFocus === focus)
+  if (!focus || !topic) {
+    return
+  }
+
+  void renderTopicFocusOverlay(topic)
+})
 const carouselPrevButton = document.querySelector<HTMLButtonElement>('#carousel-prev')
 const carouselNextButton = document.querySelector<HTMLButtonElement>('#carousel-next')
 const carouselPanes = Array.from(document.querySelectorAll<HTMLElement>('[data-carousel-pane]'))
@@ -482,6 +700,7 @@ async function setActiveLake(nextLakeId: string) {
   setEnabledCarouselPanes(nextPanes)
 
   map.flyTo({ center: activeLake.mapCenter, zoom: activeLake.defaultZoom, essential: true })
+  clearTopicFocusOverlay()
   clearPendingSpot()
   clearMapPendingSpot()
   renderSpots()
@@ -652,6 +871,7 @@ function setBaseMap(mode: BaseMapMode) {
   map.setLayoutProperty(BASEMAP_LABELS_LAYER_ID, 'visibility', mode === 'satellite' ? 'visible' : 'none')
 
   basemapStatus.textContent = states[mode]
+  syncHistoryPrototypeControls(mode)
   if (mode === 'satellite-history') {
     imageryStatus.textContent =
       `NASA GIBS date in use: ${satelliteHistoryDate}. Adjust date to view recent history.`
@@ -666,6 +886,16 @@ function getDefaultImageryDate(): string {
 
 function buildGibsTileUrl(date: string): string {
   return `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/${date}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`
+}
+
+function syncHistoryPrototypeControls(mode: BaseMapMode) {
+  const isHistoryMode = mode === 'satellite-history'
+  imageryDateControl.hidden = !isHistoryMode
+  imageryDate.disabled = !isHistoryMode
+
+  if (!isHistoryMode) {
+    imageryStatus.textContent = 'Satellite history is prototype-only and hidden unless that basemap is selected.'
+  }
 }
 
 function setImageryHistoryDate(dateValue: string) {
@@ -779,6 +1009,138 @@ function ensureContourLayer() {
   }
 }
 
+function ensureArmReferenceOverlayLayer() {
+  if (!map.getSource(ARM_REFERENCE_SOURCE_ID)) {
+    map.addSource(ARM_REFERENCE_SOURCE_ID, {
+      type: 'geojson',
+      data: {
+        type: 'FeatureCollection',
+        features: [],
+      },
+    })
+  }
+
+  if (!map.getLayer(ARM_REFERENCE_FILL_LAYER_ID)) {
+    map.addLayer({
+      id: ARM_REFERENCE_FILL_LAYER_ID,
+      type: 'fill',
+      source: ARM_REFERENCE_SOURCE_ID,
+      layout: { visibility: 'none' },
+      paint: {
+        'fill-color': ['coalesce', ['get', 'color'], '#6f89ff'],
+        'fill-opacity': ['coalesce', ['get', 'opacity'], 0.22],
+      },
+    })
+  }
+
+  if (!map.getLayer(ARM_REFERENCE_LINE_LAYER_ID)) {
+    map.addLayer({
+      id: ARM_REFERENCE_LINE_LAYER_ID,
+      type: 'line',
+      source: ARM_REFERENCE_SOURCE_ID,
+      layout: { visibility: 'none' },
+      paint: {
+        'line-color': ['coalesce', ['get', 'color'], '#aab7ff'],
+        'line-opacity': 0.72,
+        'line-width': 1.5,
+      },
+    })
+  }
+
+  if (!map.getLayer(ARM_REFERENCE_HALO_LAYER_ID)) {
+    map.addLayer({
+      id: ARM_REFERENCE_HALO_LAYER_ID,
+      type: 'circle',
+      source: ARM_REFERENCE_SOURCE_ID,
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': '#6f89ff',
+        'circle-opacity': 0.18,
+        'circle-blur': 0.35,
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          7, 24,
+          9, 42,
+          11, 64,
+          13, 88,
+        ],
+      },
+    })
+  }
+
+  if (!map.getLayer(ARM_REFERENCE_CORE_LAYER_ID)) {
+    map.addLayer({
+      id: ARM_REFERENCE_CORE_LAYER_ID,
+      type: 'circle',
+      source: ARM_REFERENCE_SOURCE_ID,
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': '#95a7ff',
+        'circle-opacity': 0.36,
+        'circle-stroke-color': '#cdd6ff',
+        'circle-stroke-width': 1.2,
+        'circle-radius': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          7, 7,
+          9, 10,
+          11, 13,
+          13, 16,
+        ],
+      },
+    })
+  }
+}
+
+function setArmReferenceOverlayVisibility(enabled: boolean) {
+  const visibility = enabled ? 'visible' : 'none'
+  const usePolygonOverlay = activeLake.id === 'lake-of-the-ozarks'
+  const pointVisibility = enabled && !usePolygonOverlay ? 'visible' : 'none'
+  if (map.getLayer(ARM_REFERENCE_FILL_LAYER_ID)) {
+    map.setLayoutProperty(ARM_REFERENCE_FILL_LAYER_ID, 'visibility', visibility)
+  }
+  if (map.getLayer(ARM_REFERENCE_LINE_LAYER_ID)) {
+    map.setLayoutProperty(ARM_REFERENCE_LINE_LAYER_ID, 'visibility', visibility)
+  }
+  if (map.getLayer(ARM_REFERENCE_HALO_LAYER_ID)) {
+    map.setLayoutProperty(ARM_REFERENCE_HALO_LAYER_ID, 'visibility', pointVisibility)
+  }
+  if (map.getLayer(ARM_REFERENCE_CORE_LAYER_ID)) {
+    map.setLayoutProperty(ARM_REFERENCE_CORE_LAYER_ID, 'visibility', pointVisibility)
+  }
+}
+
+function setArmReferenceOverlayData() {
+  const source = map.getSource(ARM_REFERENCE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined
+  if (!source) {
+    return
+  }
+
+  if (activeLake.id === 'lake-of-the-ozarks') {
+    source.setData(lakeOfTheOzarksMajorArmsOverlay as any)
+    return
+  }
+
+  const features = (activeLake.majorArms ?? []).map((arm) => ({
+    type: 'Feature' as const,
+    geometry: {
+      type: 'Point' as const,
+      coordinates: [arm.lon, arm.lat],
+    },
+    properties: {
+      name: arm.name,
+    },
+  }))
+
+  source.setData({
+    type: 'FeatureCollection',
+    features,
+  })
+}
+
 function clearAccessPois() {
   for (const marker of accessMarkers.values()) {
     marker.remove()
@@ -802,6 +1164,15 @@ function formatAccessType(type: AccessPoiType): string {
     return 'Boat ramp'
   }
   return 'Resort'
+}
+
+function summarizeAccessByType(points: Array<{ type: string }>): string {
+  const counts = {
+    ramp: points.filter((point) => point.type === 'ramp').length,
+    marina: points.filter((point) => point.type === 'marina').length,
+    resort: points.filter((point) => point.type === 'resort').length,
+  }
+  return `${counts.ramp} ramps, ${counts.marina} marinas, ${counts.resort} resorts`
 }
 
 function accessColor(type: AccessPoiType): string {
@@ -860,6 +1231,19 @@ function accessPoiFromElement(element: AccessPoiElement): AccessPoi | null {
     lon,
     details,
   }
+}
+
+function getCuratedAccessPois(): AccessPoi[] {
+  return activeLake.accessPoints
+    .filter((point) => point.type === 'marina' || point.type === 'ramp' || point.type === 'resort')
+    .map((point) => ({
+      id: `curated/${activeLake.id}/${point.type}/${point.name}`,
+      name: point.name,
+      type: point.type === 'marina' || point.type === 'ramp' || point.type === 'resort' ? point.type : 'ramp',
+      lat: point.lat,
+      lon: point.lon,
+      details: point.note,
+    }))
 }
 
 function renderAccessPois() {
@@ -998,6 +1382,16 @@ async function fetchAccessPois() {
       return
     }
 
+    const curatedPois = getCuratedAccessPois()
+    if (curatedPois.length) {
+      accessPois = curatedPois
+      markProviderStale('access-poi', `Provider error: ${(error as Error).message}. Showing curated lake-profile access points.`)
+      renderAccessPois()
+      accessStatus.textContent =
+        `Live access service unavailable; showing ${curatedPois.length} curated lake-profile access points instead.`
+      return
+    }
+
     accessPois = []
     markProviderFailure('access-poi', (error as Error).message)
     accessStatus.textContent = `Unable to load access points: ${(error as Error).message}`
@@ -1029,6 +1423,7 @@ async function loadContoursFromUrl(urlValue: string) {
     }).length
 
     source.setData(data)
+    contourToggle.disabled = false
     contourToggle.checked = true
     setContourVisibility(true)
     contourStatus.textContent = `Loaded ${contourCount} contour line features.`
@@ -1121,6 +1516,7 @@ function setControlsCollapsed(collapsed: boolean) {
   toggleControlsButton.textContent = collapsed ? 'Layers' : 'Close Layers'
   toggleControlsButton.classList.toggle('is-open', !collapsed)
 }
+
 
 const markers = new Map<string, maplibregl.Marker>()
 let spots = loadSpots()
@@ -1230,7 +1626,7 @@ function saveMapPendingSpot() {
   spots = [newSpot, ...spots]
   saveSpots()
   renderSpots()
-  goToSpotById(newSpot.id)
+  markers.get(newSpot.id)?.togglePopup()
   clearMapPendingSpot()
 }
 
@@ -1592,8 +1988,60 @@ function renderWaterOps(data: WaterOpsData, detail?: string) {
   `
 }
 
+function getTopicMapDataStatus(topic: LakeDetailTopic): { available: boolean; label: string; detail: string } {
+  if (topic.mapFocus === 'access') {
+    const profileAccessCount = activeLake.accessPoints.filter((point) => point.type === 'ramp' || point.type === 'marina' || point.type === 'resort').length
+    return {
+      available: true,
+      label: activeTopicFocus === 'access' ? 'Map on' : 'Map available',
+      detail: `${profileAccessCount} curated reference points in this lake profile. Separate from the live access layer in Map Controls.`,
+    }
+  }
+
+  if (topic.mapFocus === 'mile-marker') {
+    const count = activeLake.mileMarkers?.length ?? 0
+    if (count > 0) {
+      return {
+        available: true,
+        label: activeTopicFocus === 'mile-marker' ? 'Map on' : 'Map available',
+        detail: `${count} curated mile-marker reference points are available for this lake profile.`,
+      }
+    }
+  }
+
+  if (topic.mapFocus === 'arm') {
+    const count = activeLake.majorArms?.length ?? 0
+    if (count > 0) {
+      return {
+        available: true,
+        label: activeTopicFocus === 'arm' ? 'Map on' : 'Map available',
+        detail: `${count} curated major-arm reference points are available for this lake profile.`,
+      }
+    }
+  }
+
+  const missingDataByFocus: Partial<Record<LakeDetailMapFocus, string>> = {
+    'mile-marker': 'Needs a verified lake mile-marker coordinate dataset.',
+    arm: 'Needs verified named-arm polygon or centerline geometry.',
+    hotspot: 'Needs source-attributed fishing-cove coordinates and evidence.',
+    cove: 'Needs source-attributed fishing-cove coordinates and evidence.',
+    traffic: 'Needs measured or source-attributed boat-traffic observations by location and time.',
+    shoreline: 'Needs verified public shoreline, beach, or bank-fishing access coordinates.',
+    wind: 'Needs spatial wind observations or a validated lake wind-exposure model; one weather point is not enough.',
+    structure: 'Needs verified structure coordinates or contour-derived features.',
+    zone: 'Needs verified zone geometry.',
+    marker: 'Needs verified marker coordinates.',
+  }
+
+  return {
+    available: false,
+    label: 'Map data needed',
+    detail: topic.mapFocus ? missingDataByFocus[topic.mapFocus] ?? 'No verified map dataset is connected.' : 'No map behavior is defined.',
+  }
+}
+
 function renderLakeProfile() {
-  const waterSupport = getActiveUsgsSiteId() ? 'Water operations pane active for this lake.' : 'Water operations pane hidden for this lake until a USGS site is configured.'
+  const waterSupport = getActiveUsgsSiteId() ? 'Live water operations available' : 'Weather-only lake profile'
   lakeProfileElement.innerHTML = `
     <div class="lake-profile-grid">
       <div class="lake-profile-section">
@@ -1606,26 +2054,35 @@ function renderLakeProfile() {
         <strong>${activeLake.primarySpecies.join(', ')}</strong>
       </div>
       <div class="lake-profile-section">
-        <span class="lake-profile-label">Update cadence</span>
-        <strong>${activeLake.updateCadence}</strong>
-      </div>
-      <div class="lake-profile-section">
-        <span class="lake-profile-label">Data support</span>
+        <span class="lake-profile-label">Live data</span>
         <strong>${waterSupport}</strong>
       </div>
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Core questions</span>
+      <span class="lake-profile-label">Historical fishing tips</span>
       <ul class="lake-profile-list">
-        ${activeLake.coreQuestions.map((question) => `<li>${question}</li>`).join('')}
+        ${(activeLake.historicalFishingTips ?? []).map((tip) => `<li>${tip}</li>`).join('') || '<li>No historical fishing tips recorded yet.</li>'}
       </ul>
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Intelligence fields</span>
-      <ul class="lake-profile-list lake-profile-chip-list">
-        ${activeLake.intelligenceFields.map((field) => `<li>${field}</li>`).join('')}
+      <span class="lake-profile-label">Lake detail topics</span>
+      <ul class="lake-profile-list lake-profile-topic-list">
+        ${(activeLake.detailTopics ?? []).map((topic) => {
+          const mapStatus = getTopicMapDataStatus(topic)
+          const isActive = mapStatus.available && activeTopicFocus === topic.mapFocus
+          return `<li class="lake-detail-topic${isActive ? ' is-map-active' : ''}${mapStatus.available ? '' : ' is-map-unavailable'}">
+          <button type="button" class="lake-detail-topic-button" data-lake-topic-focus="${topic.mapFocus ?? ''}" ${mapStatus.available ? '' : 'disabled'} aria-pressed="${isActive}" aria-label="${isActive ? 'Remove' : 'Show'} ${topic.label} on map">
+            <div class="lake-detail-topic-head">
+              <strong>${topic.label}</strong>
+              <span class="spot-type-badge lake-detail-focus">${mapStatus.label}</span>
+            </div>
+            <p>${topic.answer}</p>
+            <p class="lake-detail-map-status">${mapStatus.detail}</p>
+          </button>
+        </li>`
+        }).join('') || '<li>No lake detail topics recorded yet.</li>'}
       </ul>
     </div>
 
@@ -1637,7 +2094,8 @@ function renderLakeProfile() {
     </div>
 
     <div class="lake-profile-block">
-      <span class="lake-profile-label">Access and orientation</span>
+      <span class="lake-profile-label">Curated access and orientation references</span>
+      <p class="hint">Lake Details references are curated profile data. Live mapped POIs are controlled separately in Map Controls and can show a larger or different set by current map view.</p>
       <ul class="lake-profile-list">
         ${activeLake.accessPoints.map((point) => `<li><strong>${point.name}</strong> <span class="lake-profile-muted">(${point.type})</span><br />${point.note}</li>`).join('')}
       </ul>
@@ -1647,13 +2105,6 @@ function renderLakeProfile() {
       <span class="lake-profile-label">Seasonal notes</span>
       <ul class="lake-profile-list">
         ${activeLake.seasonalNotes.map((note) => `<li>${note}</li>`).join('')}
-      </ul>
-    </div>
-
-    <div class="lake-profile-block">
-      <span class="lake-profile-label">Source notes</span>
-      <ul class="lake-profile-list">
-        ${activeLake.sourceNotes.map((note) => `<li>${note}</li>`).join('')}
       </ul>
     </div>
   `
@@ -1901,7 +2352,18 @@ lakeSwitcher.addEventListener('click', (event) => {
 })
 
 basemapSelect.addEventListener('change', () => {
-  setBaseMap(basemapSelect.value as BaseMapMode)
+  const selectedMode = basemapSelect.value as BaseMapMode
+  if (currentExperienceTrack === 'stable' && selectedMode === 'satellite-history') {
+    basemapSelect.value = 'satellite'
+    setBaseMap('satellite')
+    return
+  }
+  setBaseMap(selectedMode)
+})
+
+experienceTrackToggle.addEventListener('click', () => {
+  const nextTrack: ExperienceTrack = currentExperienceTrack === 'stable' ? 'beta' : 'stable'
+  applyExperienceTrack(nextTrack)
 })
 
 imageryDate.addEventListener('change', () => {
@@ -1933,6 +2395,10 @@ depthOpacity.addEventListener('input', () => {
 })
 
 depthLabelsToggle.addEventListener('change', () => {
+  if (depthLabelsToggle.disabled) {
+    depthStatus.textContent = 'Sampled depth labels remain disabled for inland lakes because current source coverage is mostly ocean/coastal.'
+    return
+  }
   setDepthLabelsVisibility(depthLabelsToggle.checked)
   if (depthLabelsToggle.checked) {
     void refreshDepthLabels()
@@ -1940,6 +2406,10 @@ depthLabelsToggle.addEventListener('change', () => {
 })
 
 contourToggle.addEventListener('change', () => {
+  if (contourToggle.disabled) {
+    contourStatus.textContent = 'Load a verified inland contour GeoJSON dataset before enabling this overlay.'
+    return
+  }
   setContourVisibility(contourToggle.checked)
   contourStatus.textContent = contourToggle.checked
     ? 'Inland contour overlay enabled.'
@@ -1984,17 +2454,22 @@ map.on('click', (event) => {
 map.on('load', () => {
   setControlsCollapsed(true)
   imageryDate.value = satelliteHistoryDate
-  basemapSelect.value = 'satellite'
+  depthLabelsToggle.checked = false
+  depthLabelsToggle.disabled = true
+  contourToggle.checked = false
+  contourToggle.disabled = true
   renderLakeSwitcher()
   setEnabledCarouselPanes(activeLake.enabledCarouselPanes ?? [...defaultCarouselPaneOrder])
   addBaseMaps()
-  setBaseMap(basemapSelect.value as BaseMapMode)
+  applyExperienceTrack('stable')
   addDepthOverlay()
   ensureDepthLabelsLayer()
   ensureContourLayer()
+  ensureArmReferenceOverlayLayer()
   setDepthLabelsVisibility(depthLabelsToggle.checked)
   setDepthVisibility(depthToggle.checked)
   setContourVisibility(contourToggle.checked)
+  setArmReferenceOverlayVisibility(false)
   updateCenterReadout()
   void refreshDepthLabels()
   renderSpots()
