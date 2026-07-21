@@ -11,6 +11,20 @@ export type LakeZone = {
   description: string
 }
 
+export type LakeMileMarker = {
+  marker: string
+  lat: number
+  lon: number
+  note: string
+}
+
+export type LakeArmReference = {
+  name: string
+  lat: number
+  lon: number
+  note: string
+}
+
 export type LakeDetailTopic = {
   label: string
   answer: string
@@ -30,6 +44,8 @@ export type LakeProfile = {
   historicalFishingTips?: string[]
   detailTopics: LakeDetailTopic[]
   accessPoints: LakeAccessPoint[]
+  mileMarkers?: LakeMileMarker[]
+  majorArms?: LakeArmReference[]
   zones: LakeZone[]
   seasonalNotes: string[]
   updateCadence: string
@@ -66,7 +82,7 @@ export const lakeOfTheOzarks: LakeProfile = {
     {
       label: 'Major coves and arm clusters',
       answer: 'Protected coves and major arms are strong starting zones when wind or traffic pushes fish out of open water.',
-      mapFocus: 'hotspot',
+      mapFocus: 'arm',
     },
     {
       label: 'Busy-time and holiday traffic risk',
@@ -93,53 +109,117 @@ export const lakeOfTheOzarks: LakeProfile = {
       note: 'Reference point for the lower lake and a useful orientation landmark.',
     },
     {
-      name: 'Lower lake slipway west',
+      name: 'Lower-lake ramp west',
       type: 'ramp',
       lat: 38.1738439,
       lon: -92.6896521,
       note: 'OpenStreetMap slipway coordinate on the lower lake.',
     },
     {
-      name: 'Lower lake slipway east',
+      name: 'Lower-lake ramp east',
       type: 'ramp',
       lat: 38.1867765,
       lon: -92.6915618,
       note: 'OpenStreetMap slipway coordinate near the lower lake main corridor.',
     },
     {
-      name: 'Main channel slipway',
+      name: 'Main-channel ramp',
       type: 'ramp',
       lat: 38.1997958,
       lon: -92.6190477,
       note: 'OpenStreetMap slipway coordinate near the main channel.',
     },
     {
-      name: 'Public slipway at lower-lake west bank',
+      name: 'Lower-lake public ramp west bank',
       type: 'ramp',
       lat: 38.1731536,
       lon: -92.7332525,
       note: 'OpenStreetMap slipway with access=yes and fee=no in the source tags.',
     },
     {
-      name: 'Mid-lake slipway',
+      name: 'Mid-lake ramp',
       type: 'ramp',
       lat: 38.1906854,
       lon: -92.6026036,
       note: 'OpenStreetMap slipway coordinate on the mid-lake stretch.',
     },
     {
-      name: 'Lower-lake slipway south',
+      name: 'Lower-lake ramp south',
       type: 'ramp',
       lat: 38.1892702,
       lon: -92.6885042,
       note: 'OpenStreetMap slipway coordinate near the lower-lake bend.',
     },
     {
-      name: 'Lower-lake slipway north',
+      name: 'Lower-lake ramp north',
       type: 'ramp',
       lat: 38.2053906,
       lon: -92.7449,
       note: 'OpenStreetMap slipway coordinate on the western lower lake.',
+    },
+  ],
+  mileMarkers: [
+    {
+      marker: 'MM 0',
+      lat: 38.2014,
+      lon: -92.6258,
+      note: 'Bagnell Dam point zero for LOTO mile-marker numbering.',
+    },
+    {
+      marker: 'MM 6',
+      lat: 38.2031,
+      lon: -92.7093,
+      note: 'Main-channel reference near the Gravois Arm junction area.',
+    },
+    {
+      marker: 'MM 19',
+      lat: 38.1451,
+      lon: -92.6548,
+      note: 'Grand Glaize Bridge reference marker area.',
+    },
+    {
+      marker: 'MM 26',
+      lat: 38.1342,
+      lon: -92.8028,
+      note: 'Hurricane Deck Bridge reference marker area.',
+    },
+    {
+      marker: 'MM 31',
+      lat: 38.0772,
+      lon: -92.8364,
+      note: 'Main-channel reference near the Niangua Arm junction.',
+    },
+  ],
+  majorArms: [
+    {
+      name: 'Osage Arm / Main Channel',
+      lat: 38.15976,
+      lon: -92.75631,
+      note: 'User-provided main-channel reference coordinate.',
+    },
+    {
+      name: 'Grand Glaize Arm',
+      lat: 38.09976,
+      lon: -92.59324,
+      note: 'User-provided arm reference coordinate.',
+    },
+    {
+      name: 'Big Niangua Arm',
+      lat: 38.0292,
+      lon: -92.82852,
+      note: 'User-provided arm reference coordinate.',
+    },
+    {
+      name: 'Little Niangua Arm',
+      lat: 38.06031,
+      lon: -92.85463,
+      note: 'User-provided arm reference coordinate.',
+    },
+    {
+      name: 'Gravois Arm',
+      lat: 38.258,
+      lon: -92.806,
+      note: 'User-provided arm reference coordinate.',
     },
   ],
   zones: [
@@ -166,6 +246,7 @@ export const lakeOfTheOzarks: LakeProfile = {
   sourceNotes: [
     'Treat external sources as untrusted until verified.',
     'Prefer source-attributed notes over generic summaries.',
+    'Mile-marker and major-arm reference coordinates include user-provided points from public web sources; keep as curated navigation references, not legal survey coordinates.',
     'Use the same schema for a second Midwest lake before adding lake-specific fields.',
   ],
   extensions: {
@@ -200,7 +281,7 @@ export const grandLakeOfTheCherokees: LakeProfile = {
       mapFocus: 'wind',
     },
     {
-      label: 'Ramp and marina operability notes',
+      label: 'Access points and services',
       answer: 'Show mapped ramps, marinas, and resorts near the lake. Verify public ownership, operating status, fees, and launch conditions before relying on a location.',
       mapFocus: 'access',
     },
@@ -224,14 +305,14 @@ export const grandLakeOfTheCherokees: LakeProfile = {
       note: 'Reference orientation point near lower-lake dam influence.',
     },
     {
-      name: 'Lower-lake slipway east',
+      name: 'Lower-lake ramp east',
       type: 'ramp',
       lat: 36.4773168,
       lon: -95.0257775,
       note: 'OpenStreetMap slipway coordinate from the lower lake corridor.',
     },
     {
-      name: 'Lower-lake slipway north',
+      name: 'Lower-lake ramp north',
       type: 'ramp',
       lat: 36.512228,
       lon: -94.9858516,
