@@ -1,3 +1,5 @@
+import { generatedLakeAccessByLakeId } from './generatedLakeAccessPoints'
+
 export type LakeAccessPoint = {
   name: string
   type: 'marina' | 'ramp' | 'resort' | 'bridge' | 'campground'
@@ -28,7 +30,7 @@ export type LakeArmReference = {
 export type LakeDetailTopic = {
   label: string
   answer: string
-  mapFocus?: 'access' | 'marker' | 'mile-marker' | 'cove' | 'hotspot' | 'zone' | 'arm' | 'shoreline' | 'traffic' | 'structure' | 'wind'
+  mapFocus?: 'access' | 'resort' | 'marker' | 'mile-marker' | 'cove' | 'hotspot' | 'zone' | 'arm' | 'shoreline' | 'traffic' | 'structure' | 'wind'
 }
 
 export type LakeProfile = {
@@ -53,6 +55,68 @@ export type LakeProfile = {
   extensions?: Record<string, unknown>
 }
 
+function normalizeAccessName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function distanceMeters(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const toRadians = (value: number) => (value * Math.PI) / 180
+  const earthRadiusMeters = 6371000
+  const dLat = toRadians(b.lat - a.lat)
+  const dLon = toRadians(b.lon - a.lon)
+  const lat1 = toRadians(a.lat)
+  const lat2 = toRadians(b.lat)
+
+  const haversine =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+
+  return 2 * earthRadiusMeters * Math.asin(Math.min(1, Math.sqrt(haversine)))
+}
+
+function mergeGeneratedAccessPoints(lakeId: string, curatedPoints: LakeAccessPoint[]): LakeAccessPoint[] {
+  const generatedPoints = generatedLakeAccessByLakeId[lakeId] ?? []
+  if (!generatedPoints.length) {
+    return curatedPoints
+  }
+
+  const merged = [...curatedPoints]
+
+  for (const generated of generatedPoints) {
+    if (generated.type !== 'marina' && generated.type !== 'ramp' && generated.type !== 'resort') {
+      continue
+    }
+
+    const generatedName = normalizeAccessName(generated.name)
+    const duplicate = merged.some((existing) => {
+      if (existing.type !== generated.type) {
+        return false
+      }
+
+      const existingName = normalizeAccessName(existing.name)
+      if (existingName === generatedName) {
+        return true
+      }
+
+      return distanceMeters(existing, generated) <= 120
+    })
+
+    if (duplicate) {
+      continue
+    }
+
+    merged.push({
+      name: generated.name,
+      type: generated.type,
+      lat: generated.lat,
+      lon: generated.lon,
+      note: generated.note,
+    })
+  }
+
+  return merged
+}
+
 export const lakeOfTheOzarks: LakeProfile = {
   id: 'lake-of-the-ozarks',
   name: 'Lake of the Ozarks',
@@ -70,9 +134,19 @@ export const lakeOfTheOzarks: LakeProfile = {
   ],
   detailTopics: [
     {
-      label: 'Access points and services',
-      answer: 'Show mapped ramps, marinas, and resorts near the lake. Verify public ownership, operating status, fees, and launch conditions before relying on a location.',
+      label: 'Boat ramps',
+      answer: 'Show mapped boat ramp references first. Verify public access, launch status, fees, and current operability before relying on a location.',
       mapFocus: 'access',
+    },
+    {
+      label: 'Resorts',
+      answer: 'Resort locations should be tracked separately from ramps so lodging and launch planning are not mixed together.',
+      mapFocus: 'resort',
+    },
+    {
+      label: 'Known good fishing spots (research)',
+      answer: 'This is a research queue for source-attributed, repeatable fishing spots that still need validation before map activation.',
+      mapFocus: 'hotspot',
     },
     {
       label: 'Mile-marker references',
@@ -281,9 +355,19 @@ export const grandLakeOfTheCherokees: LakeProfile = {
       mapFocus: 'wind',
     },
     {
-      label: 'Access points and services',
-      answer: 'Show mapped ramps, marinas, and resorts near the lake. Verify public ownership, operating status, fees, and launch conditions before relying on a location.',
+      label: 'Boat ramps',
+      answer: 'Show mapped boat ramp references first. Verify public access, launch status, fees, and current operability before relying on a location.',
       mapFocus: 'access',
+    },
+    {
+      label: 'Resorts',
+      answer: 'Resort locations should be tracked separately from ramps so lodging and launch planning are not mixed together.',
+      mapFocus: 'resort',
+    },
+    {
+      label: 'Known good fishing spots (research)',
+      answer: 'This is a research queue for source-attributed, repeatable fishing spots that still need validation before map activation.',
+      mapFocus: 'hotspot',
     },
     {
       label: 'Seasonal movement zones',
@@ -350,5 +434,8 @@ export const grandLakeOfTheCherokees: LakeProfile = {
     damContext: 'Pensacola Dam operations may affect local conditions.',
   },
 }
+
+lakeOfTheOzarks.accessPoints = mergeGeneratedAccessPoints(lakeOfTheOzarks.id, lakeOfTheOzarks.accessPoints)
+grandLakeOfTheCherokees.accessPoints = mergeGeneratedAccessPoints(grandLakeOfTheCherokees.id, grandLakeOfTheCherokees.accessPoints)
 
 export const lakeProfiles: LakeProfile[] = [lakeOfTheOzarks, grandLakeOfTheCherokees]

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "ingest:access": "node scripts/ingest-lake-access.mjs",
+    "ingest:hotspots": "node scripts/ingest-hotspot-candidates.mjs"
   },
   "devDependencies": {
     "typescript": "~6.0.2",

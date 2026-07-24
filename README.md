@@ -45,3 +45,12 @@ The long-term direction is a fast, practical decision-support tool that combines
 - Install: `npm install`
 - Dev server: `npm run dev`
 - Build check: `npm run build`
+
+## Automated Data Ingest
+- Access points (ramps, marinas, resorts): `npm run ingest:access`
+- Hotspot research candidates: `npm run ingest:hotspots`
+- Both commands pull from OpenStreetMap Overpass and regenerate:
+	- `src/data/generatedLakeAccessPoints.ts`
+	- `src/data/generatedHotspotCandidates.ts`
+
+Generated files are replaceable outputs. Keep manually curated guidance in source files and treat ingested coordinates as research inputs that still require lake-specific verification.
